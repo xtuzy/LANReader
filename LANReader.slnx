@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/解决方案项/">
+    <File Path="README.md" />
+  </Folder>
+  <Project Path="lanreader.client/lanreader.client.esproj">
+    <Build />
+    <Deploy />
+  </Project>
+  <Project Path="LANReader.Server/LANReader.Server.csproj" />
+</Solution>
