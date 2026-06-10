@@ -22,8 +22,6 @@ namespace LANReader.Server.Controllers
             if (book == null)
                 return NotFound();
 
-            var document = service.GetDocument(book);
-
             return Ok(book.name);
         }
 
@@ -48,6 +46,19 @@ namespace LANReader.Server.Controllers
         {
             var book = service.GetBook(id);
             return Ok(book.lastPageNumber);
+        }
+
+        [HttpPost("{id:int}/page/{pageNumber:int}/addComment")]
+        public IActionResult AddComment(int id, int pageNumber, [FromBody] AddCommentRequest req)
+        {
+            service.AddComment(id, pageNumber, req.comment);
+
+            return Ok(1);
+        }
+
+        public class AddCommentRequest
+        {
+            public string comment { get; set; } = "";
         }
     }
 }

@@ -28,4 +28,11 @@
         public DateOnly lastReadTime { get; set; }
     }
 
+
+    public class OutlineInformation
+    {
+        public int page;
+        public string text;
+        public List<OutlineInformation> children;
+    }
 }

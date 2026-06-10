@@ -14,22 +14,24 @@ namespace LANReader.Server.Services
         /// <summary>
         /// 与存储的json书籍库对应的数据
         /// </summary>
-        private List<BookInformation> booklist { get; }
+        private BookLibraryInformation bookLibrary { get; }
 
         /// <summary>
         /// 加载Pdf文件缓存的对象，避免请求同一文件时多次加载
         /// </summary>
         private Dictionary<int, PdfDocument> docCache { get; } = new();
-
+        private Dictionary<int, List<OutlineInformation>> outlineCache { get; } = new();
         public BookLibraryService()
         {
             if (System.IO.File.Exists(BookLibraryFilePath))
             {
                 var bookJson = System.IO.File.ReadAllText(BookLibraryFilePath);
-                booklist = JsonSerializer.Deserialize<List<BookInformation>>(bookJson);
+                bookLibrary = JsonSerializer.Deserialize<BookLibraryInformation>(bookJson);
             }
 
-            booklist ??= new();
+            bookLibrary ??= new();
+            bookLibrary.books ??= new();
+            bookLibrary.comments ??= new();
 
             _timer = new(
                 async _ => await SaveProgress(),
@@ -43,25 +45,26 @@ namespace LANReader.Server.Services
         {
             if (needUpdateJson)
             {
-                var books = JsonSerializer.Serialize(booklist, new JsonSerializerOptions()
+                var bookLibrary = JsonSerializer.Serialize(this.bookLibrary, new JsonSerializerOptions()
                 {
                     WriteIndented = true,          // 相当于 JavaScript 中的格式化
                     IndentCharacter = ' ',         // 使用空格缩进 (默认)
                     IndentSize = 2,                 // 2个空格缩进
                 });
-                await System.IO.File.WriteAllTextAsync(BookLibraryFilePath, books);
+                await System.IO.File.WriteAllTextAsync(BookLibraryFilePath, bookLibrary);
                 needUpdateJson = false;
             }
         }
 
-        public List<BookInformation> GetBooks()
+        public IEnumerable<BookInformation> GetBooks()
         {
-            return booklist;
+            return bookLibrary.books.Values;
         }
 
         public BookInformation GetBook(int id)
         {
-            return booklist.First(x => x.id == id);
+            bookLibrary.books.TryGetValue(id, out var book);
+            return book;
         }
 
         public BookInformation AddBook(string filePath)
@@ -71,16 +74,18 @@ namespace LANReader.Server.Services
                 filePath = filePath.Split('"')[1];
             }
 
-            if (File.Exists(filePath) && !booklist.Any((b) => b.filePath == filePath))
+            if (File.Exists(filePath) && !bookLibrary.books.Values.Any((b) => b.filePath == filePath))
             {
                 var newBook = new BookInformation()
                 {
-                    id = booklist.Count > 0 ? booklist.Last().id + 1 : 0,
+                    id = bookLibrary.bookMaxId + 1,
                     name = Path.GetFileNameWithoutExtension(filePath),
                     filePath = filePath,
                     lastReadTime = DateOnly.FromDateTime(DateTime.Now)
                 };
-                booklist.Add(newBook);
+                bookLibrary.books.Add(newBook.id, newBook);
+                bookLibrary.bookMaxId = newBook.id;
+                
                 this.MarkNeedUpdateLibrary();
                 return newBook;
             }
@@ -142,6 +147,90 @@ namespace LANReader.Server.Services
             new StbImageWriteSharp.ImageWriter().WritePng(imageRGBA, (int)(pageSize.Width * scale), (int)(pageSize.Height * scale), StbImageWriteSharp.ColorComponents.RedGreenBlueAlpha, ms);
 
             return ms.ToArray();
+        }
+
+        /// <summary>
+        /// 对该页面内容添加评论
+        /// </summary>
+        /// <param name="bookId"/>
+        /// <param name="pageId"/>
+        /// <param name="text"></param>
+        internal void AddComment(int bookId, int pageId, string text)
+        {
+            if(bookLibrary.comments.TryGetValue(bookId, out var bookComment))
+            {
+            }
+            else
+            {
+                bookComment = new();
+                bookLibrary.comments.Add(bookId, bookComment);
+            }
+            bookComment.pageComments ??= new();
+
+            if(bookComment.pageComments.TryGetValue(pageId, out var pageComment))
+            {
+            }
+            else
+            {
+                pageComment = new();
+                 bookComment.pageComments.Add(pageId, pageComment);
+            }
+
+            pageComment.comments ??= new();
+            pageComment.comments.Add(text);
+
+            this.MarkNeedUpdateLibrary();
+        }
+
+        internal List<OutlineInformation> GetOutlines(int id)
+        {
+            if(outlineCache.TryGetValue(id, out var bookmarks))
+            {
+                return bookmarks;
+            }
+
+            var book = this.GetBook(id);
+            var document = this.GetDocument(book);
+            var rootBookmark = document.OutlineRoot;
+            if (rootBookmark != null)
+            {
+                bookmarks = new List<OutlineInformation>();
+                if(rootBookmark.ChildrenCount > 0)
+                {
+                    //添加一级书签
+                    foreach (var child in rootBookmark.Children)
+                    {
+                        var firstLevelBookmark = new OutlineInformation() { page = child.Destination.PageIndex, text = child.Label };
+                        bookmarks.Add(firstLevelBookmark);
+
+                        //添加二级书签
+                        if(child.ChildrenCount > 0)
+                        {
+                            firstLevelBookmark.children = new();
+                        
+                            foreach (var child2 in child.Children)
+                            {
+                                var secondLevelBookmark = new OutlineInformation() { page = child2.Destination.PageIndex, text = child2.Label };
+                                firstLevelBookmark.children.Add(secondLevelBookmark);
+
+                                //添加三级书签
+                                if(child2.ChildrenCount > 0)
+                                {
+                                    secondLevelBookmark.children = new();
+                                    foreach (var child3 in child2.Children)
+                                    {
+                                        var thirdLevelBookmark = new OutlineInformation() { page = child3.Destination.PageIndex, text = child3.Label };
+                                        secondLevelBookmark.children.Add(thirdLevelBookmark);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            outlineCache[id] = bookmarks;
+            return bookmarks;
         }
     }
 }

@@ -5,12 +5,15 @@ import { useRoute } from 'vue-router'
 const route = useRoute()
 
 const bookId = Number(route.params.id)
-
+// 页面评论
+const comment = ref('')
+const addCommentLoading = ref(false)
+// 控制返回到顶部
 const scrollRef = ref<HTMLElement | null>(null)
 // 当前页 / 总页数
 const currentPage = ref(1)
 const totalPages = ref(0) // 👉 你后端可以返回真实值
-
+// 控制图像加载时间
 const ready = ref(false)
 
 async function loadTotalPages() {
@@ -67,6 +70,35 @@ function jumpPage() {
         currentPage.value = totalPages.value
 }
 
+// 添加书籍
+async function addComment() {
+    if (!comment.value.trim()) return
+
+    addCommentLoading.value = true
+    try {
+        const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/addComment`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                comment: comment.value
+            })
+        })
+
+        if (!response.ok) {
+            const msg = await response.text()
+            alert('添加失败: ' + msg)
+            return
+        }
+
+        comment.value = ''
+
+    } finally {
+        addCommentLoading.value = false
+    }
+}
+
 </script>
 
 <template>
@@ -94,6 +126,21 @@ function jumpPage() {
                 <img v-if="ready" :src="imgUrl" />
             </div>
 
+            <!-- 底部评论行 -->
+            <div style="display:flex; gap:10px; padding: 8px; margin-bottom:15px;">
+                <input
+                    v-model="comment"
+                    placeholder="输入评论..."
+                    style="flex:1; padding:6px;"
+                />
+
+                <button
+                    @click="addComment"
+                    :disabled="addCommentLoading"
+                >
+                    {{ addCommentLoading ? '添加中...' : '添加评论' }}
+                </button>
+            </div>
             <!-- 底部工具栏（同顶部） -->
             <div class="bar bottom-bar">
                 <button @click="prevPage">← 上一页</button>
