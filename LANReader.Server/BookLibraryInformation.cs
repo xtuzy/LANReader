@@ -25,6 +25,9 @@ namespace LANReader.Server
 
         public class PageComment
         {
+            /// <summary>
+            /// 对应页面. 从1开始.
+            /// </summary>
             public int page { get; set;}
             public List<string> comments { get; set;}
         }

@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-
+// 目录面板显示控制
+interface OutlineInfo {
+    page: number
+    title: string
+}
 const route = useRoute()
 
 const bookId = Number(route.params.id)
@@ -15,6 +19,9 @@ const currentPage = ref(1)
 const totalPages = ref(0) // 👉 你后端可以返回真实值
 // 控制图像加载时间
 const ready = ref(false)
+
+const showToc = ref(false);
+const tocList = ref<OutlineInfo[]>([]);
 
 async function loadTotalPages() {
     const count = await fetch(`/api/book/${bookId}/count`)
@@ -99,6 +106,24 @@ async function addComment() {
     }
 }
 
+async function toggleToc() {
+    showToc.value = !showToc.value;
+    if(showToc.value)
+    {
+        const response = await fetch(`/api/book/${bookId}/outlines`)
+        tocList.value = await response.json()
+    }
+}
+
+async function goToPage(page: number) {
+    if (page <= totalPages.value)
+    {
+        currentPage.value = page;
+        showToc.value = false;
+        await resetScroll()
+    }
+}
+
 </script>
 
 <template>
@@ -145,18 +170,28 @@ async function addComment() {
             <div class="bar bottom-bar">
                 <button @click="prevPage">← 上一页</button>
 
-                <div class="center">
-                    <input
-                        v-model.number="currentPage"
-                        class="page-input"
-                    />
-                    <span>/ {{ totalPages }}</span>
-
-                    <button @click="jumpPage">⟳</button>
-                </div>
+                 <button @click="toggleToc">
+                    目录
+                </button>
 
                 <button @click="nextPage">下一页 →</button>
             </div>
+
+            <!-- 目录面板 -->
+            <transition name="slide-up">
+                <div v-if="showToc" class="toc-panel">
+                    <div class="toc-item" 
+                         v-for="(item, index) in tocList" 
+                         :key="index"
+                         @click="goToPage(item.page)">
+                        <span class="toc-title">{{ item.title }}</span>
+
+                        <span class="toc-page">
+                            {{ item.page }}
+                        </span>
+                    </div>
+                </div>
+            </transition>
         </div>
     </div>
 </template>
@@ -209,5 +244,57 @@ async function addComment() {
     width: 100%; /* ⭐ 关键：等于屏幕宽度 */
     height: auto;
     object-fit: contain;
+}
+
+/* 目录面板样式 */
+.toc-panel {
+    position: absolute;
+    bottom: 60px; /* 高度留给底部工具栏 */
+    left: 0;
+    right: 0;
+    max-height: 300px;
+    background: #fff;
+    border-top: 1px solid #ccc;
+    overflow-y: auto;
+    box-shadow: 0 -2px 8px rgba(0,0,0,0.15);
+    z-index: 10;
+}
+
+.toc-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+
+    padding: 10px;
+    border-bottom: 1px solid #eee;
+    cursor: pointer;
+}
+
+.toc-item:hover {
+    background: #f0f0f0;
+}
+
+/* 弹出动画 */
+.slide-up-enter-active, .slide-up-leave-active {
+  transition: all 0.3s;
+}
+.slide-up-enter-from, .slide-up-leave-to {
+  transform: translateY(100%);
+  opacity: 0;
+}
+
+.toc-title {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.toc-page {
+    flex-shrink: 0;
+    margin-left: 12px;
+
+    color: #888;
+    font-size: 0.9em;
 }
 </style>

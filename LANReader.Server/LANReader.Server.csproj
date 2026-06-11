@@ -15,7 +15,7 @@
       <Version>10.*-*</Version>
     </PackageReference>
     <PackageReference Include="ApplePDF.Core" Version="0.0.2" />
-    <PackageReference Include="bblanchon.PDFium.Win32" Version="104.0.5079"/>  
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="104.0.5079" />  
     <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
   </ItemGroup>
 
@@ -26,19 +26,15 @@
   </ItemGroup>
  <Target Name="BuildVue" BeforeTargets="Publish">
 
-    <Exec WorkingDirectory="..\lanreader.client"
-          Command="npm install" />
+    <Exec WorkingDirectory="..\lanreader.client" Command="npm install" />
 
-    <Exec WorkingDirectory="..\lanreader.client"
-          Command="npm run build" />
+    <Exec WorkingDirectory="..\lanreader.client" Command="npm run build" />
 
-    <RemoveDir Directories="wwwroot"
-               Condition="Exists('wwwroot')" />
+    <RemoveDir Directories="wwwroot" Condition="Exists('wwwroot')" />
 
     <MakeDir Directories="wwwroot" />
 
-    <Exec Command='robocopy "..\lanreader.client\dist" "wwwroot" /E'
-          IgnoreExitCode="true" />
+    <Exec Command="robocopy &quot;..\lanreader.client\dist&quot; &quot;wwwroot&quot; /E" IgnoreExitCode="true" />
 
   </Target>
 </Project>

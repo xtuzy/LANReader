@@ -18,7 +18,7 @@
         public string filePath { get; set; }
 
         /// <summary>
-        /// 上次阅读到的页面
+        /// 上次阅读到的页面. 从1开始.
         /// </summary>
         public int lastPageNumber { get; set; }
 
@@ -31,6 +31,9 @@
 
     public class OutlineInformation
     {
+        /// <summary>
+        /// outline指向的页面，从1开始.
+        /// </summary>
         public int page;
         public string text;
         public List<OutlineInformation> children;

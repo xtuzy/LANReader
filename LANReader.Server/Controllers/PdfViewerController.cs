@@ -60,5 +60,38 @@ namespace LANReader.Server.Controllers
         {
             public string comment { get; set; } = "";
         }
+
+        public class OutlineItem
+        {
+            public int page {get; set;}
+            public string title {get; set;}
+        }
+
+        [HttpGet("{id:int}/outlines")]
+        public IEnumerable<OutlineItem> GetOutlines(int id)
+        {
+            var bookOutlines = service.GetOutlines(id);
+            var outlineItems = new List<OutlineItem>();
+            foreach(var outline1 in bookOutlines)
+            {
+                outlineItems.Add(new(){ page = outline1.page, title = outline1.text});
+                if(outline1.children != null)
+                {
+                    foreach(var outline2 in outline1.children)
+                    {
+                        outlineItems.Add(new(){ page = outline2.page, title = "  " + outline2.text});
+                        if(outline2.children != null)
+                        {
+                            foreach(var outline3 in outline2.children)
+                            {
+                                outlineItems.Add(new(){ page = outline3.page, title = "    " + outline3.text});
+                            }
+                        }
+                    }
+                }
+            }
+
+            return outlineItems;
+        }
     }
 }

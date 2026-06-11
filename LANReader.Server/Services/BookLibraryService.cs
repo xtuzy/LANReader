@@ -120,7 +120,7 @@ namespace LANReader.Server.Services
             book.lastReadTime = DateOnly.FromDateTime(DateTime.Now);
             this.MarkNeedUpdateLibrary();
 
-            var page = document.GetPage(pageNumber - 1);//从0开始索引页面
+            var page = document.GetPage(pageNumber - 1);// Pdfium从0开始索引页面
 
             var pageSize = page.GetSize();
 
@@ -200,7 +200,7 @@ namespace LANReader.Server.Services
                     //添加一级书签
                     foreach (var child in rootBookmark.Children)
                     {
-                        var firstLevelBookmark = new OutlineInformation() { page = child.Destination.PageIndex, text = child.Label };
+                        var firstLevelBookmark = new OutlineInformation() { page = child.Destination.PageIndex + 1, text = child.Label };
                         bookmarks.Add(firstLevelBookmark);
 
                         //添加二级书签
@@ -210,7 +210,7 @@ namespace LANReader.Server.Services
                         
                             foreach (var child2 in child.Children)
                             {
-                                var secondLevelBookmark = new OutlineInformation() { page = child2.Destination.PageIndex, text = child2.Label };
+                                var secondLevelBookmark = new OutlineInformation() { page = child2.Destination.PageIndex + 1, text = child2.Label };
                                 firstLevelBookmark.children.Add(secondLevelBookmark);
 
                                 //添加三级书签
@@ -219,7 +219,7 @@ namespace LANReader.Server.Services
                                     secondLevelBookmark.children = new();
                                     foreach (var child3 in child2.Children)
                                     {
-                                        var thirdLevelBookmark = new OutlineInformation() { page = child3.Destination.PageIndex, text = child3.Label };
+                                        var thirdLevelBookmark = new OutlineInformation() { page = child3.Destination.PageIndex + 1, text = child3.Label };
                                         secondLevelBookmark.children.Add(thirdLevelBookmark);
                                     }
                                 }
