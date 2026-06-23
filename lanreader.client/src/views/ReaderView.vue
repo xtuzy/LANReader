@@ -20,8 +20,11 @@ const totalPages = ref(0) // 👉 你后端可以返回真实值
 // 控制图像加载时间
 const ready = ref(false)
 
-const showToc = ref(false);
-const tocList = ref<OutlineInfo[]>([]);
+const showOutlineToc = ref(false);
+const tocOutlineList = ref<OutlineInfo[]>([]);
+
+const showCommentToc = ref(false);
+const tocCommentList = ref<string[]>([]);
 
 async function loadTotalPages() {
     const count = await fetch(`/api/book/${bookId}/count`)
@@ -44,6 +47,7 @@ async function resetScroll() {
 onMounted(async () => {
     await loadTotalPages()
     ready.value = true
+    await loadComments()
 })
 
 // 图片 key（用于强制刷新）
@@ -106,22 +110,35 @@ async function addComment() {
     }
 }
 
-async function toggleToc() {
-    showToc.value = !showToc.value;
-    if(showToc.value)
+async function toggleOutlineToc() {
+    showOutlineToc.value = !showOutlineToc.value;
+    if(showOutlineToc.value)
     {
         const response = await fetch(`/api/book/${bookId}/outlines`)
-        tocList.value = await response.json()
+        tocOutlineList.value = await response.json()
     }
 }
 
-async function goToPage(page: number) {
+async function outlineGoToPage(page: number) {
     if (page <= totalPages.value)
     {
         currentPage.value = page;
-        showToc.value = false;
+        showOutlineToc.value = false;
         await resetScroll()
     }
+}
+
+async function toggleCommentToc() {
+    showCommentToc.value = !showCommentToc.value;
+    if(showCommentToc.value)
+    {
+        await loadComments()
+    }
+}
+
+async function loadComments(){
+    const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/comments`)
+    tocCommentList.value = await response.json()
 }
 
 </script>
@@ -170,7 +187,10 @@ async function goToPage(page: number) {
             <div class="bar bottom-bar">
                 <button @click="prevPage">← 上一页</button>
 
-                 <button @click="toggleToc">
+                <button @click="toggleCommentToc">
+                    评论[{{tocCommentList.length}}]
+                </button>
+                <button @click="toggleOutlineToc">
                     目录
                 </button>
 
@@ -179,16 +199,27 @@ async function goToPage(page: number) {
 
             <!-- 目录面板 -->
             <transition name="slide-up">
-                <div v-if="showToc" class="toc-panel">
+                <div v-if="showOutlineToc" class="toc-panel">
                     <div class="toc-item" 
-                         v-for="(item, index) in tocList" 
+                         v-for="(item, index) in tocOutlineList" 
                          :key="index"
-                         @click="goToPage(item.page)">
+                         @click="outlineGoToPage(item.page)">
                         <span class="toc-title">{{ item.title }}</span>
 
                         <span class="toc-page">
                             {{ item.page }}
                         </span>
+                    </div>
+                </div>
+            </transition>
+
+            <!-- Comment面板 -->
+            <transition name="slide-up">
+                <div v-if="showCommentToc" class="toc-panel">
+                    <div class="toc-item" 
+                         v-for="item in tocCommentList" 
+                         :key="item">
+                        {{ item }}
                     </div>
                 </div>
             </transition>

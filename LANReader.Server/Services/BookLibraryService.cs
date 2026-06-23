@@ -232,5 +232,10 @@ namespace LANReader.Server.Services
             outlineCache[id] = bookmarks;
             return bookmarks;
         }
+
+        internal List<string> GetComments(int id, int pageNumber)
+        {
+            return bookLibrary.comments?[id].pageComments?[pageNumber].comments;
+        }
     }
 }

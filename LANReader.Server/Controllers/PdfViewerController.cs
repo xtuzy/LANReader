@@ -79,12 +79,12 @@ namespace LANReader.Server.Controllers
                 {
                     foreach(var outline2 in outline1.children)
                     {
-                        outlineItems.Add(new(){ page = outline2.page, title = "  " + outline2.text});
+                        outlineItems.Add(new(){ page = outline2.page, title = "--" + outline2.text});
                         if(outline2.children != null)
                         {
                             foreach(var outline3 in outline2.children)
                             {
-                                outlineItems.Add(new(){ page = outline3.page, title = "    " + outline3.text});
+                                outlineItems.Add(new(){ page = outline3.page, title = "----" + outline3.text});
                             }
                         }
                     }
@@ -92,6 +92,12 @@ namespace LANReader.Server.Controllers
             }
 
             return outlineItems;
+        }
+
+        [HttpGet("{id:int}/page/{pageNumber:int}/comments")]
+        public IEnumerable<string> GetComments(int id, int pageNumber)
+        {
+            return service.GetComments(id, pageNumber);
         }
     }
 }
