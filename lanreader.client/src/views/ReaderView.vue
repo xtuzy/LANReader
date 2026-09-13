@@ -25,6 +25,7 @@ const tocOutlineList = ref<OutlineInfo[]>([]);
 
 const showCommentToc = ref(false);
 const tocCommentList = ref<string[]>([]);
+const enabledDarkMode = ref(false)
 
 async function loadTotalPages() {
     const count = await fetch(`/api/book/${bookId}/count`)
@@ -38,6 +39,11 @@ async function loadTotalPages() {
     currentPage.value = Number(lastText) || 1
 }
 
+async function loadEnabledDarkMode(){
+    const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/enabledDark`)
+    enabledDarkMode.value = Number(await response.text()) == 1 ? true : false
+}
+
 async function resetScroll() {
     if (scrollRef.value) {
         scrollRef.value.scrollTop = 0
@@ -46,6 +52,7 @@ async function resetScroll() {
 
 onMounted(async () => {
     await loadTotalPages()
+    await loadEnabledDarkMode()
     ready.value = true
     await loadComments()
 })
@@ -141,6 +148,27 @@ async function loadComments(){
     tocCommentList.value = await response.json()
 }
 
+async function updateDarkMode() {
+
+    try {
+        const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/enabledDark`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                enabledDark: enabledDarkMode.value
+            })
+        })
+
+        if (!response.ok) {
+            const msg = await response.text()
+            alert('保存失败: ' + msg)
+            return
+        }
+    } finally {
+    }
+}
 </script>
 
 <template>
@@ -186,7 +214,9 @@ async function loadComments(){
             <!-- 底部工具栏（同顶部） -->
             <div class="bar bottom-bar">
                 <button @click="prevPage">← 上一页</button>
-
+                <label>
+                    Dark<input type="checkbox" v-model="enabledDarkMode" @change="updateDarkMode" />
+                </label>
                 <button @click="toggleCommentToc">
                     评论[{{tocCommentList.length}}]
                 </button>
@@ -319,6 +349,7 @@ async function loadComments(){
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: #888;
 }
 
 .toc-page {

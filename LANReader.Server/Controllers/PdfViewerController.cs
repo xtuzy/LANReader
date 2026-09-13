@@ -99,5 +99,23 @@ namespace LANReader.Server.Controllers
         {
             return service.GetComments(id, pageNumber);
         }
+
+        [HttpGet("{id:int}/page/{pageNumber:int}/enabledDark")]
+        public IActionResult GetEnabledDark(int id, int pageNumber)
+        {
+             return Ok(service.EnabledDark ? 1 : 0);
+        }
+
+        [HttpPost("{id:int}/page/{pageNumber:int}/enabledDark")]
+        public IActionResult UpdateDarkMode(int id, int pageNumber, [FromBody] EnabledDarkRequest req)
+        {
+            service.EnabledDark = req.enabledDark;
+            return Ok(1);
+        }
+
+        public class EnabledDarkRequest
+        {
+            public bool enabledDark { get; set; } = false;
+        }
     }
 }

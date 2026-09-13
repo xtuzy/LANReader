@@ -21,6 +21,7 @@ namespace LANReader.Server.Services
         /// </summary>
         private Dictionary<int, PdfDocument> docCache { get; } = new();
         private Dictionary<int, List<OutlineInformation>> outlineCache { get; } = new();
+        public bool EnabledDark = false;
         public BookLibraryService()
         {
             if (System.IO.File.Exists(BookLibraryFilePath))
@@ -124,7 +125,7 @@ namespace LANReader.Server.Services
 
             var pageSize = page.GetSize();
 
-            var flags = (int)(PDFiumCore.RenderFlags.OptimizeTextForLcd | PDFiumCore.RenderFlags.RenderAnnotations | PDFiumCore.RenderFlags.RenderForPrinting);
+            var flags = (int)( PDFiumCore.RenderFlags.RenderAnnotations | PDFiumCore.RenderFlags.RenderForPrinting);
             var scale = 2000f / pageSize.Width;
             var imageBGRABytes = page.Draw(scale, scale, flags);
 
@@ -141,12 +142,66 @@ namespace LANReader.Server.Services
                 return pixels;
             }
 
-            var imageRGBA = convertBGRAtoRGBAInPlace(imageBGRABytes);
+            byte[] convertBGRAtoRGBAAndDarkMode(byte[] pixels)
+            {
+                //透明部分交给浏览器的深色模式
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    byte b = pixels[i];
+                    byte g = pixels[i + 1];
+                    byte r = pixels[i + 2];
+                    byte a = pixels[i + 3];
+                    
+                    if(b == 0 && g == 0 && r == 0 && a== 0)
+                    {
+                        continue;
+                    }
+
+                    // 1. 还原预乘（关键）
+                    if (a != 255 && a != 0)
+                    {
+                        r = (byte)(r * 255 / a);
+                        g = (byte)(g * 255 / a);
+                        b = (byte)(b * 255 / a);
+                    }
+
+                    // 2. 亮度
+                    int l = (r * 299 + g * 587 + b * 114) / 1000;
+
+                    byte v;
+
+                    if (l > 220)
+                    {
+                        // 纸张
+                        v = 18;
+                    }
+                    else if (l < 90)
+                    {
+                        // 文字（变亮）
+                        v = 240;
+                    }
+                    else
+                    {
+                        // 边缘抗锯齿
+                        v = (byte)(255 - l * 0.7);
+                    }
+
+                    pixels[i] = v;
+                    pixels[i + 1] = v;
+                    pixels[i + 2] = v;
+                    pixels[i + 3] = 255;
+                }
+
+                return pixels;
+            }
+
+            var imageRGBA = this.EnabledDark ? convertBGRAtoRGBAAndDarkMode(imageBGRABytes) : convertBGRAtoRGBAInPlace(imageBGRABytes);
 
             var ms = new MemoryStream();
             new StbImageWriteSharp.ImageWriter().WritePng(imageRGBA, (int)(pageSize.Width * scale), (int)(pageSize.Height * scale), StbImageWriteSharp.ColorComponents.RedGreenBlueAlpha, ms);
 
-            return ms.ToArray();
+            var result = ms.ToArray();
+            return result;
         }
 
         /// <summary>
@@ -235,7 +290,15 @@ namespace LANReader.Server.Services
 
         internal List<string> GetComments(int id, int pageNumber)
         {
-            return bookLibrary.comments?[id].pageComments?[pageNumber].comments;
+            if(bookLibrary.comments?.ContainsKey(id) == true)
+            {
+                if(bookLibrary.comments?[id].pageComments?.ContainsKey(pageNumber) == true)
+                {
+                    return bookLibrary.comments?[id].pageComments?[pageNumber].comments;
+                }
+            }
+
+            return null;
         }
     }
 }
