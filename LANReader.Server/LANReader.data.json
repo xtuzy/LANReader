@@ -1,0 +1,196 @@
+{
+  "bookMaxId": 3,
+  "books": {
+    "1": {
+      "id": 1,
+      "name": "Unity 3D\u6E38\u620F\u573A\u666F\u8BBE\u8BA1\u5B9E\u4F8B\u6559\u7A0B (\u674E\u745E\u68EE\u3001\u738B\u81F3\u3001\u5434\u6167\u5251) (Z-Library)",
+      "filePath": "J:\\\u5B66\u4E60\u4E66\u7C4D\\\u6E38\u620F\u4E0EGpu\u5F00\u53D1\\Unity 3D\u6E38\u620F\u573A\u666F\u8BBE\u8BA1\u5B9E\u4F8B\u6559\u7A0B (\u674E\u745E\u68EE\u3001\u738B\u81F3\u3001\u5434\u6167\u5251) (Z-Library).pdf",
+      "lastPageNumber": 1,
+      "lastReadTime": "2026-09-23"
+    },
+    "2": {
+      "id": 2,
+      "name": "\u534A\u900F\u660E\u6750\u6599\u7684\u5EFA\u6A21\u4E0E\u6E32\u67D3",
+      "filePath": "J:\\\u5B66\u4E60\u4E66\u7C4D\\\u6E38\u620F\u4E0EGpu\u5F00\u53D1\\\u534A\u900F\u660E\u6750\u6599\u7684\u5EFA\u6A21\u4E0E\u6E32\u67D3.pdf",
+      "lastPageNumber": 22,
+      "lastReadTime": "2026-09-23"
+    },
+    "3": {
+      "id": 3,
+      "name": "\u4E2D\u56FD\u8FD1\u4EE3\u53F2 \u5F90\u4E2D\u7EA62013",
+      "filePath": "J:\\\u5B66\u4E60\u4E66\u7C4D\\\u5386\u53F2\\\u8FD1\u4EE3\u53F2\\\u4E2D\u56FD\u8FD1\u4EE3\u53F2 \u5F90\u4E2D\u7EA62013.pdf",
+      "lastPageNumber": 1,
+      "lastReadTime": "2026-09-23"
+    }
+  },
+  "comments": {
+    "3": {
+      "bookComments": null,
+      "pageComments": {
+        "349": {
+          "page": 349,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "\u53EF\u4EE5\u7684\u5427"
+            },
+            {
+              "id": 2,
+              "comment": "\u8FD8\u884C"
+            }
+          ]
+        },
+        "347": {
+          "page": 347,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "\u662F\u7684"
+            }
+          ]
+        },
+        "352": {
+          "page": 352,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "\u8FD8\u884Cde lie \u54E6"
+            }
+          ]
+        },
+        "350": {
+          "page": 350,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "14"
+            },
+            {
+              "id": 2,
+              "comment": "15"
+            },
+            {
+              "id": 3,
+              "comment": "16"
+            },
+            {
+              "id": 4,
+              "comment": "17"
+            },
+            {
+              "id": 5,
+              "comment": "18"
+            },
+            {
+              "id": 6,
+              "comment": "19"
+            },
+            {
+              "id": 7,
+              "comment": "20"
+            }
+          ]
+        },
+        "346": {
+          "page": 346,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "33"
+            },
+            {
+              "id": 2,
+              "comment": "34"
+            },
+            {
+              "id": 3,
+              "comment": "36"
+            },
+            {
+              "id": 4,
+              "comment": "58"
+            },
+            {
+              "id": 5,
+              "comment": "98"
+            }
+          ]
+        },
+        "344": {
+          "page": 344,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "e"
+            },
+            {
+              "id": 2,
+              "comment": "r"
+            },
+            {
+              "id": 3,
+              "comment": "t"
+            },
+            {
+              "id": 4,
+              "comment": "y"
+            },
+            {
+              "id": 5,
+              "comment": "a"
+            },
+            {
+              "id": 6,
+              "comment": "xc"
+            }
+          ]
+        }
+      }
+    },
+    "2": {
+      "bookComments": null,
+      "pageComments": {
+        "22": {
+          "page": 22,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "hahr"
+            }
+          ]
+        }
+      }
+    },
+    "1": {
+      "bookComments": null,
+      "pageComments": {
+        "86": {
+          "page": 86,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "ff"
+            },
+            {
+              "id": 2,
+              "comment": "ss"
+            }
+          ]
+        },
+        "1": {
+          "page": 1,
+          "comments": [
+            {
+              "id": 1,
+              "comment": "ff"
+            },
+            {
+              "id": 2,
+              "comment": "r"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -210,7 +210,7 @@ namespace LANReader.Server.Services
         /// <param name="bookId"/>
         /// <param name="pageId"/>
         /// <param name="text"></param>
-        internal void AddComment(int bookId, int pageId, string text)
+        internal void AddComment(int bookId, int pageId, int commentId, string text)
         {
             if(bookLibrary.comments.TryGetValue(bookId, out var bookComment))
             {
@@ -227,12 +227,22 @@ namespace LANReader.Server.Services
             }
             else
             {
-                pageComment = new();
-                 bookComment.pageComments.Add(pageId, pageComment);
+                pageComment = new(){ page =  pageId };
+                bookComment.pageComments.Add(pageId, pageComment);
             }
 
             pageComment.comments ??= new();
-            pageComment.comments.Add(text);
+            var targetComment = pageComment.comments.Find((c) => c.id == commentId);
+            //更新旧comment
+            if(targetComment != null)
+            {
+                targetComment.comment = text;
+            }
+            //添加新的comment
+            else
+            {
+                pageComment.comments.Add(new(){ id = pageComment.comments.Count + 1, comment = text });
+            }
 
             this.MarkNeedUpdateLibrary();
         }
@@ -288,14 +298,24 @@ namespace LANReader.Server.Services
             return bookmarks;
         }
 
-        internal List<string> GetComments(int id, int pageNumber)
+        internal BookComment.PageComment GetComments(int bookId, int pageNumber)
         {
-            if(bookLibrary.comments?.ContainsKey(id) == true)
+            if(bookLibrary.comments?.ContainsKey(bookId) == true)
             {
-                if(bookLibrary.comments?[id].pageComments?.ContainsKey(pageNumber) == true)
+                if(bookLibrary.comments?[bookId].pageComments?.ContainsKey(pageNumber) == true)
                 {
-                    return bookLibrary.comments?[id].pageComments?[pageNumber].comments;
+                    return bookLibrary.comments?[bookId].pageComments?[pageNumber];
                 }
+            }
+
+            return null;
+        }
+
+        internal BookComment GetComments(int bookId)
+        {
+            if(bookLibrary.comments?.ContainsKey(bookId) == true)
+            {
+                return bookLibrary.comments?[bookId];
             }
 
             return null;

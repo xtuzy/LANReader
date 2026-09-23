@@ -29,7 +29,16 @@ namespace LANReader.Server
             /// 对应页面. 从1开始.
             /// </summary>
             public int page { get; set;}
-            public List<string> comments { get; set;}
+            public List<PageComment.Comment> comments { get; set;}
+
+            public class Comment
+            {
+                /// <summary>
+                /// 页面的第几个评论
+                /// </summary>
+                public int id { get; set;}
+                public string comment { get; set;}
+            }
         }
     }
 }

@@ -6,11 +6,18 @@ interface OutlineInfo {
     page: number
     title: string
 }
+
+interface CommentInfo{
+    page?: number
+    id: number
+    comment: string
+}
+
 const route = useRoute()
 
 const bookId = Number(route.params.id)
 // 页面评论
-const comment = ref('')
+const comment = ref<CommentInfo>({id : 0, comment : ""})
 const addCommentLoading = ref(false)
 // 控制返回到顶部
 const scrollRef = ref<HTMLElement | null>(null)
@@ -24,7 +31,12 @@ const showOutlineToc = ref(false);
 const tocOutlineList = ref<OutlineInfo[]>([]);
 
 const showCommentToc = ref(false);
-const tocCommentList = ref<string[]>([]);
+const tocCommentList = ref<CommentInfo[]>([]);
+const loadingCommentTop = ref(false)
+const loadingCommentBottom = ref(false)
+const hasMoreCommentTop = ref(true)
+const hasMoreCommentBottom = ref(true)
+
 const enabledDarkMode = ref(false)
 
 async function loadTotalPages() {
@@ -88,19 +100,21 @@ function jumpPage() {
         currentPage.value = totalPages.value
 }
 
-// 添加书籍
+// 添加页面评论
 async function addComment() {
-    if (!comment.value.trim()) return
+
+    //评论字符串为空则不添加
+    if (!comment.value?.comment.trim()) return
 
     addCommentLoading.value = true
     try {
-        const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/addComment`, {
+        const response = await fetch(`/api/book/${bookId}/page/${comment.value.page ?? currentPage.value}/addComment/${comment.value.id}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                comment: comment.value
+                comment: comment.value.comment
             })
         })
 
@@ -110,11 +124,12 @@ async function addComment() {
             return
         }
 
-        comment.value = ''
-
     } finally {
         addCommentLoading.value = false
     }
+
+    //重置comment状态
+    comment.value = {id : 0, comment : ""}
 }
 
 async function toggleOutlineToc() {
@@ -140,12 +155,77 @@ async function toggleCommentToc() {
     if(showCommentToc.value)
     {
         await loadComments()
+
+        //重置上下加载，因为打开列表优先只显示本页评论
+        await hasMoreCommentBefore()
+        await hasMoreCommentAfter()
     }
 }
 
-async function loadComments(){
-    const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/comments`)
+//重新编辑已存在的评论
+async function editComment(item:CommentInfo) {
+    comment.value = item
+    toggleCommentToc()
+}
+
+//加载评论列表
+async function loadComments(mode: number = 0, top:number = 0, bottom:number = 0){
+    const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/comments?mode=${mode}&top=${top}&bottom=${bottom}`)
     tocCommentList.value = await response.json()
+}
+
+async function hasMoreCommentBefore(){
+    const list = Array.isArray(tocCommentList.value) ? tocCommentList.value : []
+    const response = await fetch(`/api/book/${bookId}/page/${list?.at(0)?.page ?? currentPage.value}/comments/hasMoreBefore`)
+    hasMoreCommentTop.value = await response.json()
+}
+
+async function hasMoreCommentAfter(){
+    const list = Array.isArray(tocCommentList.value) ? tocCommentList.value : []
+    const response = await fetch(`/api/book/${bookId}/page/${list?.at(list.length - 1)?.page ?? currentPage.value}/comments/hasMoreAfter`)
+    hasMoreCommentBottom.value = await response.json()
+}
+
+async function loadMoreTop() {
+    loadingCommentTop.value = true
+
+    try {
+
+        await hasMoreCommentBefore()
+
+        if (hasMoreCommentTop.value == false) {
+            return
+        }
+
+        const list = Array.isArray(tocCommentList.value) ? tocCommentList.value : []
+        const comments = await loadComments(-1, list?.at(0)?.page, list?.at(list.length -1)?.page)
+
+        await hasMoreCommentBefore()
+
+    } finally {
+        loadingCommentTop.value = false
+    }
+}
+
+async function loadMoreBottom() {
+    loadingCommentBottom.value = true
+
+    try {
+        await hasMoreCommentAfter()
+
+        if(hasMoreCommentBottom.value == false)
+        {
+            return
+        }
+
+        const list = Array.isArray(tocCommentList.value) ? tocCommentList.value : []
+        const comments = await loadComments(1, list?.at(0)?.page, list?.at(list.length -1)?.page)
+
+        await hasMoreCommentAfter()
+
+    } finally {
+        loadingCommentBottom.value = false
+    }
 }
 
 async function updateDarkMode() {
@@ -199,7 +279,7 @@ async function updateDarkMode() {
             <!-- 底部评论行 -->
             <div style="display:flex; gap:10px; padding: 8px; margin-bottom:15px;">
                 <input
-                    v-model="comment"
+                    v-model="comment.comment"
                     placeholder="输入评论..."
                     style="flex:1; padding:6px;"
                 />
@@ -246,10 +326,23 @@ async function updateDarkMode() {
             <!-- Comment面板 -->
             <transition name="slide-up">
                 <div v-if="showCommentToc" class="toc-panel">
+                     <!-- 顶部加载状态 -->
+                    <div class="comment-loading" v-if="hasMoreCommentTop" @click="loadMoreTop">
+                        加载更早的页评论...
+                    </div>
                     <div class="toc-item" 
-                         v-for="item in tocCommentList" 
-                         :key="item">
-                        {{ item }}
+                         v-for="(item, index) in tocCommentList" 
+                         :key="index"
+                         @click="editComment(item)">
+                        <span class="toc-title">{{ item.comment }}</span>
+
+                        <span class="toc-page">
+                            {{ item.page }}
+                        </span>
+                    </div>
+                    <!-- 底部加载状态 -->
+                    <div class="comment-loading" v-if="hasMoreCommentBottom" @click="loadMoreBottom">
+                        加载后面的页评论...
                     </div>
                 </div>
             </transition>
@@ -358,5 +451,18 @@ async function updateDarkMode() {
 
     color: #888;
     font-size: 0.9em;
+}
+.comment-item {
+  padding: 8px 12px;
+  margin: 4px 0;
+  border-radius: 8px;
+  background: var(--comment-bg, #f3f4f6);
+  line-height: 1.6;
+}
+.comment-loading,
+.comment-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center; /* 水平居中 */
 }
 </style>

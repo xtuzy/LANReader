@@ -48,10 +48,10 @@ namespace LANReader.Server.Controllers
             return Ok(book.lastPageNumber);
         }
 
-        [HttpPost("{id:int}/page/{pageNumber:int}/addComment")]
-        public IActionResult AddComment(int id, int pageNumber, [FromBody] AddCommentRequest req)
+        [HttpPost("{id:int}/page/{pageNumber:int}/addComment/{commentId:int}")]
+        public IActionResult AddComment(int id, int pageNumber, int commentId, [FromBody] AddCommentRequest req)
         {
-            service.AddComment(id, pageNumber, req.comment);
+            service.AddComment(id, pageNumber, commentId, req.comment);
 
             return Ok(1);
         }
@@ -94,10 +94,94 @@ namespace LANReader.Server.Controllers
             return outlineItems;
         }
 
-        [HttpGet("{id:int}/page/{pageNumber:int}/comments")]
-        public IEnumerable<string> GetComments(int id, int pageNumber)
+        public class CommentItem
         {
-            return service.GetComments(id, pageNumber);
+            public int page { get; set; }
+            public int id { get; set; }
+            public string comment { get; set; }
+        }
+
+        [HttpGet("{id:int}/page/{pageNumber:int}/comments")]
+        public async Task<ActionResult<IEnumerable<CommentItem>>> GetComments(int id, int pageNumber, 
+            [FromQuery] int mode = 0, //-1 is load top, 0 is load current page, 1 is load bottom
+            [FromQuery] int top = 0,
+            [FromQuery] int bottom = 0)
+        {
+            var bookComments = service.GetComments(id);
+
+            if(bookComments == null) return Ok(new());
+
+            //只显示当前页的评论
+            if(top == 0 && bottom == 0 && mode == 0)
+            {
+                if(bookComments.pageComments.ContainsKey(pageNumber))
+                {
+                    return Ok(bookComments.pageComments[pageNumber].comments.Select(p => new
+                    {
+                        page = pageNumber,
+                        id = p.id,
+                        comment = p.comment
+                    }));
+                }
+            }
+
+            var targetPage = new List<BookComment.PageComment>();
+            //排序
+            var sortedPage = bookComments.pageComments
+                .OrderBy(x => x.Key)
+                .Select(x => x.Value)
+                .ToList();
+            if(mode == -1)
+            {
+                targetPage.AddRange(sortedPage
+                    .Where(x =>
+                     (top != 0 && x.page < top) ||
+                     (top == 0 && x.page < pageNumber)) //还未加载列表时
+                    .TakeLast(3));  // 取最靠近 top 的三个
+                targetPage.AddRange(sortedPage
+                    .Where(x => x.page >= top && x.page <= bottom));
+            }
+
+            if(mode == 1)
+            {
+                targetPage.AddRange(sortedPage
+                    .Where(x => x.page >= top && x.page <= bottom));
+                targetPage.AddRange(sortedPage
+                    .Where(x => 
+                    (bottom != 0 && x.page > bottom) ||
+                    (bottom == 0 && x.page > pageNumber))
+                    .Take(3));  // 取最靠近 bottom 的三个
+            }
+
+            var targetComments = new List<CommentItem>();
+            foreach(var p in targetPage)
+            {
+                foreach(var c in p.comments)
+                {
+                    targetComments.Add(new()
+                    {
+                        page = p.page,
+                        id = c.id,
+                        comment = c.comment
+                    });
+                }
+            }
+            
+            return Ok(targetComments);
+        }
+
+        [HttpGet("{id:int}/page/{pageNumber:int}/comments/hasMoreBefore")]
+        public async Task<ActionResult<bool>> hasMoreBefore(int id, int pageNumber)
+        {
+            var result = service.GetComments(id)?.pageComments?.Any(x => x.Key < pageNumber);
+            return Ok(result ?? false);
+        }
+
+        [HttpGet("{id:int}/page/{pageNumber:int}/comments/hasMoreAfter")]
+        public async Task<ActionResult<bool>> hasMoreAfter(int id, int pageNumber)
+        {
+            var result = service.GetComments(id)?.pageComments?.Any(x => x.Key > pageNumber);
+            return Ok(result ?? false);
         }
 
         [HttpGet("{id:int}/page/{pageNumber:int}/enabledDark")]
