@@ -5,7 +5,7 @@ namespace LANReader.Server.Services
 {
     public class BookLibraryService
     {
-        private static string BookLibraryFilePath = @"LANReader.data.json"; //数据库路径
+        private static string BookLibraryFilePath = null; //数据库路径
 
         // 定时存储
         private System.Threading.Timer _timer;
@@ -24,7 +24,31 @@ namespace LANReader.Server.Services
         public bool EnabledDark = false;
         public BookLibraryService()
         {
-            if (System.IO.File.Exists(BookLibraryFilePath))
+            BookLibraryFilePath = @"LANReader.data.json";
+
+            string GetShortcutTarget(string shortcutPath)
+            {
+                try
+                {
+                    Vanara.Windows.Shell.ShellLink lnk = new(shortcutPath);
+                    
+                    return lnk.TargetPath;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"读取失败: {ex.Message}");
+                    return string.Empty;
+                }
+            }
+
+            var linkFullPath = Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, BookLibraryFilePath + ".lnk");
+            if(System.IO.File.Exists(linkFullPath))
+            {
+                BookLibraryFilePath = linkFullPath;
+                var bookJson = System.IO.File.ReadAllText(GetShortcutTarget(BookLibraryFilePath));
+                bookLibrary = JsonSerializer.Deserialize<BookLibraryInformation>(bookJson);
+            }
+            else if (System.IO.File.Exists(BookLibraryFilePath))
             {
                 var bookJson = System.IO.File.ReadAllText(BookLibraryFilePath);
                 bookLibrary = JsonSerializer.Deserialize<BookLibraryInformation>(bookJson);
