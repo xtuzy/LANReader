@@ -334,7 +334,7 @@ async function updateDarkMode() {
                          v-for="(item, index) in tocCommentList" 
                          :key="index"
                          @click="editComment(item)">
-                        <span class="toc-title">{{ item.comment }}</span>
+                        <span class="toc-comment">{{ item.comment }}</span>
 
                         <span class="toc-page">
                             {{ item.page }}
@@ -452,6 +452,16 @@ async function updateDarkMode() {
     color: #888;
     font-size: 0.9em;
 }
+
+.toc-comment {
+    flex: 1;
+    min-width: 0;               /* ← 关键！允许在 flex 中换行/收缩 */
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    color: #888;
+}
+
 .comment-item {
   padding: 8px 12px;
   margin: 4px 0;
