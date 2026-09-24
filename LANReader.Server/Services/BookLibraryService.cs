@@ -44,8 +44,8 @@ namespace LANReader.Server.Services
             var linkFullPath = Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, BookLibraryFilePath + ".lnk");
             if(System.IO.File.Exists(linkFullPath))
             {
-                BookLibraryFilePath = linkFullPath;
-                var bookJson = System.IO.File.ReadAllText(GetShortcutTarget(BookLibraryFilePath));
+                BookLibraryFilePath = GetShortcutTarget(linkFullPath);
+                var bookJson = System.IO.File.ReadAllText(BookLibraryFilePath);
                 bookLibrary = JsonSerializer.Deserialize<BookLibraryInformation>(bookJson);
             }
             else if (System.IO.File.Exists(BookLibraryFilePath))
