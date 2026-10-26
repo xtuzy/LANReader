@@ -15,7 +15,7 @@
       <Version>10.*-*</Version>
     </PackageReference>
     <PackageReference Include="ApplePDF.Core" Version="0.0.2" />
-    <PackageReference Include="bblanchon.PDFium.Win32" Version="104.0.5079" />  
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="158.0.8111" />  
     <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
     <PackageReference Include="Vanara.Windows.Shell" Version="5.0.7" />
   </ItemGroup>
