@@ -85,6 +85,20 @@ namespace LANReader.Server.Controllers
                             foreach(var outline3 in outline2.children)
                             {
                                 outlineItems.Add(new(){ page = outline3.page, title = "----" + outline3.text});
+                                if(outline3.children != null)
+                                {
+                                    foreach(var outline4 in outline3.children)
+                                    {
+                                        outlineItems.Add(new(){ page = outline4.page, title = "------" + outline4.text});
+                                        if(outline4.children != null)
+                                        {
+                                            foreach(var outline5 in outline4.children)
+                                            {
+                                                outlineItems.Add(new(){ page = outline5.page, title = "--------" + outline5.text});
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

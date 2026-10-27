@@ -286,34 +286,30 @@ namespace LANReader.Server.Services
                 bookmarks = new List<OutlineInformation>();
                 if(rootBookmark.ChildrenCount > 0)
                 {
+                    OutlineInformation GetOutline(PdfOutline pdfOutline)
+                    {
+                        var outline =  new OutlineInformation() { page = pdfOutline.Destination.PageIndex + 1, text = pdfOutline.Label };
+
+                        //添加子级书签
+                        if(pdfOutline.ChildrenCount > 0)
+                        {
+                            outline.children = new();
+                        
+                            foreach (var child2 in pdfOutline.Children)
+                            {
+                                var childOutline = GetOutline(child2);
+                                outline.children.Add(childOutline);
+                            }
+                        }
+
+                        return outline;
+                    }
+
                     //添加一级书签
                     foreach (var child in rootBookmark.Children)
                     {
-                        var firstLevelBookmark = new OutlineInformation() { page = child.Destination.PageIndex + 1, text = child.Label };
+                        var firstLevelBookmark = GetOutline(child);
                         bookmarks.Add(firstLevelBookmark);
-
-                        //添加二级书签
-                        if(child.ChildrenCount > 0)
-                        {
-                            firstLevelBookmark.children = new();
-                        
-                            foreach (var child2 in child.Children)
-                            {
-                                var secondLevelBookmark = new OutlineInformation() { page = child2.Destination.PageIndex + 1, text = child2.Label };
-                                firstLevelBookmark.children.Add(secondLevelBookmark);
-
-                                //添加三级书签
-                                if(child2.ChildrenCount > 0)
-                                {
-                                    secondLevelBookmark.children = new();
-                                    foreach (var child3 in child2.Children)
-                                    {
-                                        var thirdLevelBookmark = new OutlineInformation() { page = child3.Destination.PageIndex + 1, text = child3.Label };
-                                        secondLevelBookmark.children.Add(thirdLevelBookmark);
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
