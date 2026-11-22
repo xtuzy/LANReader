@@ -124,49 +124,7 @@ public static class ReflowPage
         return (merged, mask);
     }
 
-    [Obsolete("Use segment_line_units")]
-    public static List<(int X1, int Y1, int X2, int Y2)> _segment_line_units(byte[,] mask, DetectedLine line)
-    {
-        var roi = ImageUtils.Crop(mask, line.X1, line.Y1, line.X2, line.Y2);
-        int rh = roi.GetLength(0), rw = roi.GetLength(1);
-        var longHorizontal = BinaryImageUtils.Opening(roi, Math.Max(12, (int)(line.Height * 1.2)), 1);
-        for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++) if (longHorizontal[y, x] > 0) roi[y, x] = 0;
-        var cc = BinaryImageUtils.ConnectedComponents(roi);
-        foreach (var c in cc.Components)
-            if (c.Width > Math.Max(12, (int)(line.Height * 2.2)) && c.Height <= Math.Max(2, (int)(line.Height * .14)))
-                for (int y = c.Y; y < c.Y + c.Height; y++) for (int x = c.X; x < c.X + c.Width; x++)
-                    if (cc.Labels[y, x] == c.Label) roi[y, x] = 0;
-
-        var projection = new int[rw];
-        for (int x = 0; x < rw; x++) for (int y = 0; y < rh; y++) projection[x] += roi[y, x];
-        var runs = new List<(int Start, int End)>();
-        int x0 = 0;
-        while (x0 < rw)
-        {
-            if (projection[x0] == 0) { x0++; continue; }
-            int start = x0;
-            while (x0 + 1 < rw && projection[x0 + 1] > 0) x0++;
-            runs.Add((start, x0)); x0++;
-        }
-        var merged = new List<(int Start, int End)>();
-        int mergeGap = Math.Max(1, (int)Math.Round(line.Height * .055));
-        foreach (var run in runs)
-        {
-            if (merged.Count > 0 && run.Start - merged[^1].End - 1 <= mergeGap)
-                merged[^1] = (merged[^1].Start, run.End);
-            else merged.Add(run);
-        }
-        var units = new List<(int, int, int, int)>();
-        foreach (var run in merged)
-        {
-            int minY = rh, maxY = -1, ink = 0;
-            for (int y = 0; y < rh; y++) for (int x = run.Start; x <= run.End; x++)
-                if (roi[y, x] > 0) { minY = Math.Min(minY, y); maxY = Math.Max(maxY, y); ink++; }
-            if (maxY < minY || ink < 2) continue;
-            units.Add((line.X1 + run.Start, line.Y1 + minY, line.X1 + run.End, line.Y1 + maxY));
-        }
-        return units;
-    }
+    
 
     // _segment_line_units处理结果中，“一”字可能忽略和位置错误
     public static List<(int X1, int Y1, int X2, int Y2)> segment_line_units(
