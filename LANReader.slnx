@@ -2,6 +2,9 @@
   <Folder Name="/解决方案项/">
     <File Path="README.md" />
   </Folder>
+  <Project Path="K2PdfOpt.NET/K2PdfOpt.NET.csproj" />
+  <Project Path="K2PdfOpt.Netv6/K2PdfOpt.NETv6.csproj" />
+  <Project Path="K2PdfOpt.Tests/K2PdfOpt.Tests.csproj" Id="a35436b6-cf3e-4dd2-ae54-e1af2501cb28" />
   <Project Path="lanreader.client/lanreader.client.esproj">
     <Build />
     <Deploy />
