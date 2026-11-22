@@ -28,6 +28,7 @@ public sealed class TextRow
     public double Rat { get; set; }
     public string Type { get; set; } = "undetermined";
     public int RowHeight { get; set; }
+    public int BaselineOffset => Math.Clamp(RowBase - R1, 0, Math.Max(0, Height - 1));
     public int Width => C2 - C1 + 1;
     public int Height => R2 - R1 + 1;
 

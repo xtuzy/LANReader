@@ -12,11 +12,21 @@ public sealed class LayoutUnit
     public int GapBefore { get; set; }
     public int SourceLine { get; set; }
     public (int X1, int Y1, int X2, int Y2)? SourceBox { get; set; }
+    /// <summary>Distance from the cropped glyph top to its source row baseline.</summary>
+    public float BaselineOffset { get; set; }
     public int Width => Image.GetLength(1);
     public int Height => Image.GetLength(0);
     public LayoutUnit(byte[,] image, int gapBefore = 0, int sourceLine = -1,
-        (int X1, int Y1, int X2, int Y2)? sourceBox = null)
-        => (Image, GapBefore, SourceLine, SourceBox) = (image, gapBefore, sourceLine, sourceBox);
+        (int X1, int Y1, int X2, int Y2)? sourceBox = null, float baselineOffset = 0)
+        => (Image, GapBefore, SourceLine, SourceBox, BaselineOffset) =
+           (image, gapBefore, sourceLine, sourceBox, baselineOffset);
+}
+
+public sealed class ParagraphBreak
+{
+    public int ExtraGap { get; set; }
+    public int Indent { get; set; }
+    public string Reason { get; set; } = "paragraph";
 }
 
 public sealed class DetectedLine
@@ -124,165 +134,152 @@ public static class ReflowPage
         return (merged, mask);
     }
 
-    
-
-    // _segment_line_units处理结果中，“一”字可能忽略和位置错误
-    public static List<(int X1, int Y1, int X2, int Y2)> segment_line_units(
-    byte[,] mask,
-    DetectedLine line)
+    public static List<(int X1, int Y1, int X2, int Y2)> segment_line_units(byte[,] mask, DetectedLine line)
     {
-        // 保留原始文字行二值图。
-        // 不再通过形态学开运算删除长横线，
-        // 否则汉字“一”及其他横笔画会被删除。
-        var roi = ImageUtils.Crop(
-            mask,
-            line.X1,
-            line.Y1,
-            line.X2,
-            line.Y2);
-
-        int rh = roi.GetLength(0);
-        int rw = roi.GetLength(1);
-
-        // 垂直投影：统计每一列的前景像素数量。
+        // IMPORTANT: do not remove horizontal morphology here. A Chinese 一 is itself
+        // a horizontal stroke; deleting long horizontal components destroys glyph data.
+        var roi = ImageUtils.Crop(mask, line.X1, line.Y1, line.X2, line.Y2);
+        int rh = roi.GetLength(0), rw = roi.GetLength(1);
         var projection = new int[rw];
-
         for (int x = 0; x < rw; x++)
-        {
             for (int y = 0; y < rh; y++)
-            {
-                if (roi[y, x] > 0)
-                    projection[x]++;
-            }
-        }
+                if (roi[y, x] != 0) projection[x]++;
 
-        // 找出连续的非空列。
         var runs = new List<(int Start, int End)>();
-
         int x0 = 0;
-
         while (x0 < rw)
         {
-            if (projection[x0] == 0)
-            {
-                x0++;
-                continue;
-            }
-
-            int start = x0;
-
-            while (x0 + 1 < rw &&
-                   projection[x0 + 1] > 0)
-            {
-                x0++;
-            }
-
-            runs.Add((start, x0));
+            if (projection[x0] == 0) { x0++; continue; }
+            int begin = x0;
+            while (x0 + 1 < rw && projection[x0 + 1] > 0) x0++;
+            runs.Add((begin, x0));
             x0++;
         }
 
-        // 合并很小的空隙。
-        // 汉字内部可能存在断开的笔画，
-        // 不应把它们轻易拆成多个独立单元。
+        // Merge tiny vertical-projection gaps. This keeps broken strokes and many
+        // touching/near-touching Chinese glyphs together without erasing any ink.
         var merged = new List<(int Start, int End)>();
-
-        int mergeGap = Math.Max(
-            1,
-            (int)Math.Round(line.Height * 0.08));
-
+        int mergeGap = Math.Max(0, (int)Math.Round(line.Height * .025));
         foreach (var run in runs)
         {
-            if (merged.Count > 0 &&
-                run.Start - merged[^1].End - 1 <= mergeGap)
-            {
-                merged[^1] = (
-                    merged[^1].Start,
-                    run.End);
-            }
-            else
-            {
-                merged.Add(run);
-            }
+            if (merged.Count > 0 && run.Start - merged[^1].End - 1 <= mergeGap)
+                merged[^1] = (merged[^1].Start, run.End);
+            else merged.Add(run);
         }
 
-        var units =
-            new List<(int X1, int Y1, int X2, int Y2)>();
-
+        var boxes = new List<(int X1, int Y1, int X2, int Y2)>();
         foreach (var run in merged)
         {
-            int minY = rh;
-            int maxY = -1;
-            int ink = 0;
-
+            int minY = rh, maxY = -1, ink = 0;
             for (int y = 0; y < rh; y++)
-            {
                 for (int x = run.Start; x <= run.End; x++)
-                {
-                    if (roi[y, x] == 0)
-                        continue;
-
-                    minY = Math.Min(minY, y);
-                    maxY = Math.Max(maxY, y);
-                    ink++;
-                }
-            }
-
-            // 不再丢弃只有一个前景像素的区域。
-            if (maxY < minY || ink < 1)
-                continue;
-
-            units.Add((
-                line.X1 + run.Start,
-                line.Y1 + minY,
-                line.X1 + run.End,
-                line.Y1 + maxY));
+                    if (roi[y, x] != 0)
+                    {
+                        minY = Math.Min(minY, y);
+                        maxY = Math.Max(maxY, y);
+                        ink++;
+                    }
+            if (maxY < minY || ink == 0) continue;
+            boxes.Add((line.X1 + run.Start, line.Y1 + minY,
+                       line.X1 + run.End, line.Y1 + maxY));
         }
-
-        return units;
+        return boxes;
     }
 
     private static (List<byte[,]> Pages, List<Placement> Placements) paginate_units(
-        IReadOnlyList<object> units, int outputWidth, int outputHeight, int margin, int lineGap, int paragraphGap)
+        IReadOnlyList<object> units, int outputWidth, int outputHeight, int margin,
+        int rowAdvance, int baselineFromRowTop, int paragraphGap)
     {
         int contentWidth = outputWidth - margin * 2;
-        var pages = new List<byte[,]>(); var placements = new List<Placement>();
+        var pages = new List<byte[,]>();
+        var placements = new List<Placement>();
         byte[,] page = NewWhitePage(outputHeight, outputWidth);
-        int x = margin, y = margin, currentLineHeight = 0, pageIndex = 0;
+        int x = margin, rowTop = margin, pageIndex = 0;
+        int pendingIndent = 0;
+        bool hasContentOnRow = false;
+        bool pageHasContent = false;
+
         void NewPage()
         {
-            pages.Add(page); pageIndex++; page = NewWhitePage(outputHeight, outputWidth);
-            x = margin; y = margin; currentLineHeight = 0;
+            if (pageHasContent) pages.Add(page);
+            pageIndex++;
+            page = NewWhitePage(outputHeight, outputWidth);
+            x = margin + pendingIndent;
+            rowTop = margin;
+            hasContentOnRow = false;
+            pageHasContent = false;
         }
+
         void NextLine(int extraGap = 0)
         {
-            if (x > margin) { y += currentLineHeight + lineGap + extraGap; x = margin; currentLineHeight = 0; }
-        }
-        for (int index = 0; index < units.Count; index++)
-        {
-            if (units[index] is string marker)
+            if (hasContentOnRow)
             {
-                if (marker == "paragraph") NextLine(Math.Max(0, paragraphGap - lineGap));
-                else if (marker == "line") NextLine();
+                rowTop += rowAdvance + Math.Max(0, extraGap);
+                x = margin + pendingIndent;
+                hasContentOnRow = false;
+            }
+            else if (extraGap > 0 && x == margin + pendingIndent)
+                rowTop += extraGap;
+            if (rowTop + rowAdvance > outputHeight - margin)
+                NewPage();
+        }
+
+        foreach (var entry in units)
+        {
+            if (entry is ParagraphBreak marker)
+            {
+                NextLine(marker.ExtraGap);
+                pendingIndent = Math.Clamp(marker.Indent, 0, Math.Max(0, contentWidth / 3));
+                x = margin + pendingIndent;
                 continue;
             }
-            var item = (LayoutUnit)units[index];
-            var unit = item.Image;
-            int uh = unit.GetLength(0), uw = unit.GetLength(1);
-            if (uw > contentWidth)
+
+            var item = (LayoutUnit)entry;
+            byte[,] glyph = item.Image;
+            int gw = glyph.GetLength(1), gh = glyph.GetLength(0);
+            double scale = 1.0;
+            if (gw > contentWidth)
             {
-                double factor = (double)contentWidth / uw;
-                unit = ImageUtils.Resize(unit, contentWidth, Math.Max(1, (int)Math.Round(uh * factor)), false);
-                uh = unit.GetLength(0); uw = unit.GetLength(1);
+                scale = (double)contentWidth / gw;
+                glyph = ImageUtils.Resize(glyph, contentWidth, Math.Max(1, (int)Math.Round(gh * scale)), false);
+                gw = glyph.GetLength(1); gh = glyph.GetLength(0);
             }
-            int scaledGap = Math.Max(0, item.GapBefore);
-            if (x > margin && x + scaledGap + uw > outputWidth - margin) { NextLine(); scaledGap = 0; }
-            if (y + uh > outputHeight - margin) NewPage();
-            x += scaledGap;
-            ImageUtils.Paste(page, unit, x, y);
-            placements.Add(new Placement { Unit = index, Page = pageIndex, X = x, Y = y, Width = uw, Height = uh, GapBefore = scaledGap });
-            x += uw; currentLineHeight = Math.Max(currentLineHeight, uh);
+            int gap = Math.Max(0, item.GapBefore);
+            if (hasContentOnRow && x + gap + gw > outputWidth - margin)
+            {
+                NextLine();
+                gap = 0;
+            }
+            if (!hasContentOnRow && x + gw > outputWidth - margin)
+            {
+                pendingIndent = 0;
+                x = margin;
+            }
+
+            int baselineOffset = (int)Math.Round(item.BaselineOffset * scale);
+            int glyphY = rowTop + baselineFromRowTop - baselineOffset;
+            // Preserve above/below-baseline geometry, including punctuation such as comma.
+            if (glyphY + gh > outputHeight - margin)
+            {
+                NewPage();
+                glyphY = rowTop + baselineFromRowTop - baselineOffset;
+            }
+            x += gap;
+            ImageUtils.Paste(page, glyph, x, glyphY);
+            placements.Add(new Placement
+            {
+                Unit = placements.Count, Page = pageIndex, X = x, Y = glyphY,
+                Width = gw, Height = gh, GapBefore = gap
+            });
+            x += gw;
+            hasContentOnRow = true;
+            pageHasContent = true;
+            // Paragraph indentation applies only to the first visual output line;
+            // wrapped continuation lines return to the body margin.
+            pendingIndent = 0;
         }
-        pages.Add(page);
+
+        if (pageHasContent || pages.Count == 0) pages.Add(page);
         return (pages, placements);
     }
 
@@ -320,56 +317,102 @@ public static class ReflowPage
 
         double medianHeight = Median(lines.Select(l => (double)l.Height));
         double scale = Math.Min(3.0, targetXHeight / Math.Max(1.0, medianHeight * .82));
-        var units = new List<object>(); var unitDebug = new List<object>(); var lineUnitCounts = new List<int>(); var segmentedBoxes = new List<(int X1, int Y1, int X2, int Y2)>();
+        var units = new List<object>();
+        var unitDebug = new List<object>();
+        var lineUnitCounts = new List<int>();
+        var allSegmentBoxes = new List<(int X1, int Y1, int X2, int Y2)>();
         var sourceGaps = new List<int>();
-        for (int i = 0; i < lines.Count - 1; i++) sourceGaps.Add(Math.Max(0, lines[i + 1].Y1 - lines[i].Y2 - 1));
+        for (int i = 0; i < lines.Count - 1; i++)
+            sourceGaps.Add(Math.Max(0, lines[i + 1].Y1 - lines[i].Y2 - 1));
         var normalGaps = sourceGaps.Where(g => g <= Math.Max(8, medianHeight * 1.2)).Select(g => (double)g).ToArray();
         double medianSourceGap = normalGaps.Length > 0 ? Median(normalGaps) : medianHeight * .35;
-        double paragraphBreakThreshold = Math.Max(medianHeight, medianSourceGap * 2.8);
+        int paragraphGap = Math.Max(2, (int)Math.Round(Math.Max(medianSourceGap * scale, medianHeight * scale * .45)));
+        double maxAboveBaseline = multilineResult.Lines.Count > 0
+            ? multilineResult.Lines.Max(m => (double)Math.Max(0, m.Baseline - m.Top))
+            : medianHeight * .8;
+        double maxBelowBaseline = multilineResult.Lines.Count > 0
+            ? multilineResult.Lines.Max(m => (double)Math.Max(0, m.Bottom - m.Baseline))
+            : medianHeight * .15;
+        int baselineFromRowTop = Math.Max(1, (int)Math.Round(maxAboveBaseline * scale));
+        int minimumRowAdvance = (int)Math.Ceiling((maxAboveBaseline + maxBelowBaseline + 1) * scale);
+        int rowAdvance = Math.Max(minimumRowAdvance, Math.Max(1, (int)Math.Round(
+            multilineResult.MedianRowPitch > 0 ? multilineResult.MedianRowPitch * scale : medianHeight * scale * 1.25)));
+        double bodyLeft = multilineResult.Lines.Count > 0
+            ? Median(multilineResult.Lines.Where(m => !m.Centered).Select(m => (double)m.Left))
+            : lines.Min(l => l.X1);
+
         for (int li = 0; li < lines.Count; li++)
         {
             var line = lines[li];
-            if (li > 0)
+            var metrics = li < multilineResult.Lines.Count ? multilineResult.Lines[li] : null;
+            int sourceGap = li > 0 ? sourceGaps[li - 1] : 0;
+            bool largeGap = li > 0 && sourceGap > Math.Max(medianHeight * 1.15, medianSourceGap * 2.5);
+            bool startsParagraph = (li == 0 && (metrics?.Indented ?? false)) ||
+                (li > 0 && (largeGap || (metrics?.Indented ?? false) || (metrics?.Centered ?? false)));
+            if (startsParagraph)
             {
-                int gapBeforeLine = sourceGaps[li - 1];
-                var previousMetrics = li - 1 < multilineResult.Lines.Count ? multilineResult.Lines[li - 1] : null;
-                bool paragraphSignal = gapBeforeLine > paragraphBreakThreshold;
-                if (previousMetrics is not null && previousMetrics.ShortLine) paragraphSignal |= gapBeforeLine > medianHeight * .45;
-                if (paragraphSignal)
-                {
-                    units.Add("paragraph");
-                    unitDebug.Add(new { paragraph_break_before_line = li, source_gap = gapBeforeLine, reason = "large_vertical_gap_or_short_previous_line" });
-                }
+                int indent = metrics?.Indented == true
+                    ? (int)Math.Round(Math.Max(0, metrics.Left - bodyLeft) * scale) : 0;
+                units.Add(new ParagraphBreak { ExtraGap = li == 0 ? 0 : paragraphGap, Indent = indent,
+                    Reason = largeGap ? "large_vertical_gap" : metrics?.Centered == true ? "centered_block" : "first_line_indent" });
+                unitDebug.Add(new { paragraph_break_before_line = li, source_gap = sourceGap,
+                    indented = metrics?.Indented ?? false, centered = metrics?.Centered ?? false,
+                    reason = largeGap ? "large_vertical_gap" : metrics?.Centered == true ? "centered_block" : "first_line_indent" });
             }
+
             var boxes = segment_line_units(mask, line);
             lineUnitCounts.Add(boxes.Count);
-            // 保存每个字符切割单元的原图坐标。
-            segmentedBoxes.AddRange(boxes);
+            allSegmentBoxes.AddRange(boxes);
+            int lineBaseline = metrics?.Baseline ?? line.Y2;
             var rawGaps = new List<int>();
             for (int j = 1; j < boxes.Count; j++) rawGaps.Add(Math.Max(0, boxes[j].X1 - boxes[j - 1].X2 - 1));
             var positiveGaps = rawGaps.Where(g => g > 0).Select(g => (double)g).ToArray();
-            double gapLimit = positiveGaps.Length > 0 ? Math.Max(Median(positiveGaps) * 1.8, Percentile(positiveGaps, 75)) : 0;
+            double typicalGap = positiveGaps.Length > 0 ? Median(positiveGaps) : 0;
+            double gapLimit = positiveGaps.Length > 0 ? Math.Max(typicalGap * 1.8, Percentile(positiveGaps, 75)) : 0;
+
             for (int bi = 0; bi < boxes.Count; bi++)
             {
                 var box = boxes[bi];
-                int sourceGap = bi == 0 ? 0 : Math.Max(0, box.X1 - boxes[bi - 1].X2 - 1);
-                int scaledGap = (int)Math.Round(sourceGap * scale);
+                int sourceWordGap = bi == 0 ? 0 : Math.Max(0, box.X1 - boxes[bi - 1].X2 - 1);
+                int scaledGap = (int)Math.Round(sourceWordGap * scale);
                 var crop = ImageUtils.ResizeCrop(gray, box, scale);
-                units.Add(new LayoutUnit(crop, scaledGap, li, box));
-                unitDebug.Add(new { source_line = li, source_box = new[] { box.X1, box.Y1, box.X2, box.Y2 }, source_gap_before = sourceGap,
-                    gap_class = sourceGap > gapLimit ? "wide" : "normal", scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) } });
+                // Negative values are intentional: punctuation such as comma may
+                // sit below the baseline and must remain below it after reflow.
+                float baselineOffset = lineBaseline - box.Y1;
+                units.Add(new LayoutUnit(crop, scaledGap, li, box, baselineOffset));
+                unitDebug.Add(new
+                {
+                    source_line = li, source_box = new[] { box.X1, box.Y1, box.X2, box.Y2 },
+                    source_baseline = lineBaseline, baseline_offset = baselineOffset,
+                    source_gap_before = sourceWordGap,
+                    gap_class = sourceWordGap > gapLimit ? "wide" : "normal",
+                    scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) }
+                });
+            }
+
+            // A short final line ends the paragraph. Centered headings are isolated
+            // both before and after so they cannot flow into body text.
+            bool nextStartsParagraph = false;
+            if (li + 1 < lines.Count)
+            {
+                var nextMetrics = li + 1 < multilineResult.Lines.Count ? multilineResult.Lines[li + 1] : null;
+                int nextGap = sourceGaps[li];
+                nextStartsParagraph = nextGap > Math.Max(medianHeight * 1.15, medianSourceGap * 2.5)
+                    || (nextMetrics?.Indented ?? false) || (nextMetrics?.Centered ?? false);
+            }
+            if (li + 1 < lines.Count && !nextStartsParagraph &&
+                (metrics?.Centered == true || metrics?.ShortLine == true))
+            {
+                units.Add(new ParagraphBreak { ExtraGap = paragraphGap, Indent = 0,
+                    Reason = metrics?.Centered == true ? "centered_line_end" : "short_line_end" });
             }
         }
-        // 输出字符切割调试图。
-        ImageUtils.SaveSegmentOverlay(
-            gray,
-            segmentedBoxes,
-            Path.Combine(outputDir, "03__detected_segmented_units.png"));
+        ImageUtils.SaveSegmentOverlay(gray, allSegmentBoxes,
+            Path.Combine(outputDir, "04_segmented_units.png"));
         if (!units.Any(u => u is LayoutUnit)) throw new InvalidOperationException("Rows were detected but no glyph units could be segmented.");
-        var ordinary = sourceGaps.Where(g => g <= Math.Max(8, medianHeight * 1.2)).Select(g => (double)g).ToArray();
-        double medianGap = ordinary.Length > 0 ? Median(ordinary) : medianHeight * .35;
-        int outputLineGap = Math.Max(2, (int)Math.Round(Math.Max(medianGap, medianHeight * .28) * scale));
-        var (pages, placements) = paginate_units(units, outputWidth, outputHeight, margin, outputLineGap, (int)(outputLineGap * 1.5));
+        int outputLineGap = Math.Max(2, rowAdvance - (int)Math.Round(medianHeight * scale));
+        var (pages, placements) = paginate_units(units, outputWidth, outputHeight, margin,
+            rowAdvance, baselineFromRowTop, paragraphGap);
         var pagePaths = new List<string>();
         for (int i = 0; i < pages.Count; i++)
         {
@@ -381,12 +424,12 @@ public static class ReflowPage
         {
             Input = inputPath, InputSize = [gray.GetLength(1), gray.GetLength(0)], Output = pagePaths[0], OutputPages = pagePaths,
             OutputSize = [outputWidth, outputHeight], DetectedLineCount = lines.Count,
-            SegmentedUnitCount = units.Count(u => u is LayoutUnit), ParagraphBreakCount = units.Count(u => u is string),
+            SegmentedUnitCount = units.Count(u => u is LayoutUnit), ParagraphBreakCount = units.Count(u => u is ParagraphBreak),
             UnitsPerSourceLine = lineUnitCounts, SourceLineBoxes = lines, MedianSourceLineHeight = medianHeight,
             EffectiveScale = scale, TargetXHeight = targetXHeight, OutputLineGap = outputLineGap,
             PageCount = pages.Count, Placements = placements, Units = unitDebug, MultilineAnalysis = multilineResult,
-            Method = "image-preserving connected-glyph segmentation with source-gap-aware width wrapping and pagination; no OCR",
-            FidelityNote = "Faithful port of the preceding Python reference implementation, not a complete faithful port of upstream k2pdfopt. TEXTROW filtering, adaptive word-gap threshold, exact WRAPBMP spacing/justification, column recursion and source mapping remain approximations or unimplemented."
+            Method = "horizontal-projection glyph bands; no horizontal-stroke deletion; baseline-relative placement; indentation/short-line paragraph flushing; no OCR",
+            FidelityNote = "Baseline-aware Chinese-oriented image reflow; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
         };
         File.WriteAllText(Path.Combine(outputDir, "05_reflow_report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         return report;

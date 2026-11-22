@@ -120,6 +120,7 @@ public static class ImageUtils
         data.SaveTo(stream);
     }
 
+    /// <summary>Draws the exact source rectangles used as glyph/character image units.</summary>
     public static void SaveSegmentOverlay(
     byte[,] gray,
     IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes,

@@ -90,3 +90,25 @@ The source was translated and statically reviewed, and the uploaded Chinese regr
 ## Licensing
 
 This project is based on the previously supplied Python implementation, which was developed against the public k2pdfopt v2.55 source structure. Review the upstream AGPL-3.0 license and any applicable obligations before distributing or integrating derivative code.
+
+
+## 修正：检测框绘制坐标
+
+`ImageUtils.SaveOverlay` 使用 `SKRect(left, top, right, bottom)` 绘制矩形。
+不要把右下角坐标传给 `SKCanvas.DrawRect(float x, float y, float width, float height, ...)`，
+因为该重载的第三、第四个参数是宽高。已改为显式构造 `SKRect`。
+
+## Baseline-aware reflow and paragraph handling
+
+The current C# reflow pipeline now:
+
+- does not delete long horizontal strokes during glyph segmentation (this previously removed the Chinese character `一` and horizontal strokes in other characters);
+- writes `04_segmented_units.png`, drawing a green rectangle around each extracted image unit so the segmentation can be inspected before judging the final reflow;
+- estimates a source-row baseline and stores it in `TextRow.RowBase` / `LineMetrics.Baseline`;
+- stores each unit's signed offset from its source-row baseline. Negative offsets are intentional for punctuation below the baseline (for example `，`);
+- places all units on a newly composed output row against a shared destination baseline, preserving each unit's above/below-baseline offset;
+- detects paragraph starts from indentation, centered lines, and unusually large vertical gaps;
+- flushes after short final lines and centered headings, avoiding concatenation of distinct paragraphs;
+- applies first-line paragraph indentation only to the first visual line; wrapped continuation lines return to the body margin.
+
+The segmentation remains projection-based and image-only. It does not recognize Unicode characters, and touching glyphs may still be grouped together. The paragraph and baseline estimators are practical image heuristics, not byte-for-byte translations of upstream k2pdfopt. Inspect `04_segmented_units.png`, `03_detected_lines.png`, and `05_reflow_report.json` for each source page.

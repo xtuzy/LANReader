@@ -20,6 +20,9 @@ public sealed class LineMetrics
     public bool Indented { get; set; }
     public bool ShortLine { get; set; }
     public bool EndsParagraph { get; set; }
+    public bool ParagraphStart { get; set; }
+    public bool Centered { get; set; }
+    public int GapBefore { get; set; }
 }
 
 public sealed class MultilineParams
@@ -77,10 +80,12 @@ public static class multiline
             }
             if (maxX < 0 || maxY < 0) continue;
             var activeY = Enumerable.Range(0, rh).Where(y => yp[y] > 0).ToArray();
+            // Estimate baseline from substantial ink rows. Sparse punctuation descenders
+            // should not dominate the baseline estimate.
             int baselineLocal = activeY[^1];
             if (activeY.Length >= 4)
             {
-                int meaningfulThreshold = Math.Max(1, (int)(yp.Max() * .08));
+                int meaningfulThreshold = Math.Max(1, (int)Math.Ceiling(yp.Max() * .16));
                 var meaningful = activeY.Where(y => yp[y] >= meaningfulThreshold).ToArray();
                 if (meaningful.Length > 0) baselineLocal = meaningful[^1];
             }
@@ -88,6 +93,11 @@ public static class multiline
             var heights = cc.Components.Where(c => c.Area >= 2 && c.Width <= rw * .8).Select(c => (double)c.Height).ToArray();
             double xheight = heights.Length > 0 ? Percentile(heights, 50) : activeY.Length;
             double capheight = heights.Length > 0 ? Percentile(heights, 85) : xheight;
+            row.RowBase = y1 + baselineLocal;
+            row.RowHeight = maxY - minY + 1;
+            row.LcHeight = Math.Max(1, (int)Math.Round(xheight));
+            row.H5050 = Math.Max(1, (int)Math.Round(xheight));
+            row.CapHeight = Math.Max(1, (int)Math.Round(capheight));
             provisional.Add(new LineMetrics
             {
                 Index = i, Left = x1 + minX, Top = y1 + minY, Right = x1 + maxX, Bottom = y1 + maxY,
@@ -101,21 +111,34 @@ public static class multiline
         double medRight = Median(provisional.Select(x => (double)x.Right));
         double medX = Median(provisional.Select(x => x.XHeight));
         double medCap = Median(provisional.Select(x => x.CapHeight));
-        var pitches = provisional.Zip(provisional.Skip(1), (a, b) => (double)(b.Top - a.Top)).ToArray();
+        var pitches = provisional.Zip(provisional.Skip(1), (a, b) => (double)(b.Baseline - a.Baseline)).Where(v => v > 0).ToArray();
         double medPitch = pitches.Length > 0 ? Median(pitches) : Median(provisional.Select(x => (double)x.Height));
-        double leftTol = Math.Max(3.0, medWidth * .035), rightTol = Math.Max(3.0, medWidth * .035);
+        double leftTol = Math.Max(3.0, medWidth * .035);
+        double rightTol = Math.Max(3.0, medWidth * .035);
         double centerReference = (medLeft + medRight) / 2.0;
+        var leftEdges = provisional.Select(x => (double)x.Left).Order().ToArray();
+        double bodyLeft = leftEdges.Length >= 3
+            ? leftEdges.Take(Math.Max(1, (int)Math.Ceiling(leftEdges.Length * .70))).Average()
+            : medLeft;
+        double indentThreshold = Math.Max(5.0, medX * .65);
+
         for (int i = 0; i < provisional.Count; i++)
         {
             var line = provisional[i];
-            if (centered) line.Justification = "center";
+            bool centeredLine = centered ||
+                (Math.Abs((line.Left + line.Right) / 2.0 - centerReference) <= Math.Max(4.0, medWidth * .025)
+                 && Math.Abs(line.Left - medLeft) > leftTol
+                 && Math.Abs(line.Right - medRight) > rightTol);
+            if (centeredLine) line.Justification = "center";
             else if (Math.Abs(line.Right - medRight) <= rightTol && Math.Abs(line.Left - medLeft) > leftTol) line.Justification = "right";
-            else if (Math.Abs((line.Left + line.Right) / 2.0 - centerReference) <= leftTol) line.Justification = "center";
             else line.Justification = "left";
-            line.Indented = line.Left > medLeft + Math.Max(4.0, medWidth * .045);
+            line.Centered = centeredLine;
+            line.Indented = line.Left > bodyLeft + indentThreshold;
+            line.ParagraphStart = line.Indented || centeredLine;
             line.ShortLine = line.Width < medWidth * .72;
-            line.RowPitch = i + 1 < provisional.Count ? provisional[i + 1].Top - line.Top : medPitch;
-            line.EndsParagraph = line.ShortLine;
+            line.RowPitch = i + 1 < provisional.Count ? provisional[i + 1].Baseline - line.Baseline : medPitch;
+            line.GapBefore = i == 0 ? 0 : Math.Max(0, line.Top - provisional[i - 1].Bottom - 1);
+            line.EndsParagraph = line.ShortLine && !centeredLine;
         }
         var rights = provisional.Select(x => (double)x.Right).ToArray();
         double mean = rights.Average();

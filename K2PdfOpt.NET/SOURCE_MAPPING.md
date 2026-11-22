@@ -48,3 +48,14 @@ The order is conditional/recursive, not one fixed straight-line chain:
 ## Test status
 
 `pytest -q`: 9 tests pass in the authoring environment. This verifies Python behavior only; it does not compare outputs against a compiled upstream k2pdfopt executable.
+
+## C# improvements added after the initial conversion
+
+| Area | C# implementation | Behavior |
+|---|---|---|
+| Glyph segmentation | `Layout/reflow.cs:segment_line_units` | Horizontal strokes are retained; projection gaps are merged conservatively |
+| Baseline analysis | `Analysis/multiline.cs` | Estimates row baseline from substantial ink rows and populates `TextRow` metrics |
+| Baseline placement | `Layout/reflow.cs:paginate_units` | Aligns source glyphs to a common output baseline while retaining signed vertical offsets |
+| Paragraph starts | `Analysis/multiline.cs` + `Layout/reflow.cs:RunCore` | Detects indentation, centered lines and large vertical gaps |
+| Paragraph flush | `Layout/reflow.cs:ParagraphBreak` | Flushes before new paragraphs and after short final lines / centered headings |
+| Segmentation diagnostics | `Utils/ImageUtils.cs:SaveSegmentOverlay` | Writes `04_segmented_units.png` with green unit boxes |
