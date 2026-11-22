@@ -112,3 +112,13 @@ The current C# reflow pipeline now:
 - applies first-line paragraph indentation only to the first visual line; wrapped continuation lines return to the body margin.
 
 The segmentation remains projection-based and image-only. It does not recognize Unicode characters, and touching glyphs may still be grouped together. The paragraph and baseline estimators are practical image heuristics, not byte-for-byte translations of upstream k2pdfopt. Inspect `04_segmented_units.png`, `03_detected_lines.png`, and `05_reflow_report.json` for each source page.
+
+
+## Reflow quality and vertical alignment update
+
+- Glyph crops now include a 2-source-pixel grayscale safety border around the threshold-derived ink box. This preserves faint antialiased edge pixels.
+- `ImageUtils.Resize(..., cubic: true)` now performs Catmull-Rom cubic reconstruction; the previous implementation ignored the `cubic` flag and always used linear sampling.
+- Reflow uses a fixed output row content height derived from the median source row height. Each crop is positioned by its signed offset from the source row bottom (`BottomOffset`), not by a guessed glyph baseline. This keeps punctuation and ideographs at their original vertical positions relative to the row bottom.
+- The output row advance remains based on the measured median source baseline pitch / row pitch.
+
+The glyph segmenter is still projection-based. The padding and bottom-anchor changes improve raster preservation and vertical placement but do not make the segmenter a semantic Chinese OCR engine.

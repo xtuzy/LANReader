@@ -12,14 +12,16 @@ public sealed class LayoutUnit
     public int GapBefore { get; set; }
     public int SourceLine { get; set; }
     public (int X1, int Y1, int X2, int Y2)? SourceBox { get; set; }
-    /// <summary>Distance from the cropped glyph top to its source row baseline.</summary>
-    public float BaselineOffset { get; set; }
+    /// <summary>Signed distance from the cropped image bottom to the source row bottom.</summary>
+    public float BottomOffset { get; set; }
+    public int SourceRowHeight { get; set; }
     public int Width => Image.GetLength(1);
     public int Height => Image.GetLength(0);
     public LayoutUnit(byte[,] image, int gapBefore = 0, int sourceLine = -1,
-        (int X1, int Y1, int X2, int Y2)? sourceBox = null, float baselineOffset = 0)
-        => (Image, GapBefore, SourceLine, SourceBox, BaselineOffset) =
-           (image, gapBefore, sourceLine, sourceBox, baselineOffset);
+        (int X1, int Y1, int X2, int Y2)? sourceBox = null,
+        float bottomOffset = 0, int sourceRowHeight = 0)
+        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight) =
+           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight);
 }
 
 public sealed class ParagraphBreak
@@ -188,7 +190,7 @@ public static class ReflowPage
 
     private static (List<byte[,]> Pages, List<Placement> Placements) paginate_units(
         IReadOnlyList<object> units, int outputWidth, int outputHeight, int margin,
-        int rowAdvance, int baselineFromRowTop, int paragraphGap)
+        int rowAdvance, int rowContentHeight, int paragraphGap)
     {
         int contentWidth = outputWidth - margin * 2;
         var pages = new List<byte[,]>();
@@ -256,13 +258,17 @@ public static class ReflowPage
                 x = margin;
             }
 
-            int baselineOffset = (int)Math.Round(item.BaselineOffset * scale);
-            int glyphY = rowTop + baselineFromRowTop - baselineOffset;
-            // Preserve above/below-baseline geometry, including punctuation such as comma.
+            // Anchor every crop to a fixed-height output row's bottom edge.
+            // This preserves each glyph/punctuation mark's original vertical offset.
+            int bottomOffset = (int)Math.Round(item.BottomOffset * scale);
+            int rowBottom = rowTop + rowContentHeight - 1;
+            int glyphY = rowBottom - bottomOffset - (gh - 1);
+            if (glyphY < 0) glyphY = 0;
             if (glyphY + gh > outputHeight - margin)
             {
                 NewPage();
-                glyphY = rowTop + baselineFromRowTop - baselineOffset;
+                rowBottom = rowTop + rowContentHeight - 1;
+                glyphY = rowBottom - bottomOffset - (gh - 1);
             }
             x += gap;
             ImageUtils.Paste(page, glyph, x, glyphY);
@@ -327,14 +333,10 @@ public static class ReflowPage
         var normalGaps = sourceGaps.Where(g => g <= Math.Max(8, medianHeight * 1.2)).Select(g => (double)g).ToArray();
         double medianSourceGap = normalGaps.Length > 0 ? Median(normalGaps) : medianHeight * .35;
         int paragraphGap = Math.Max(2, (int)Math.Round(Math.Max(medianSourceGap * scale, medianHeight * scale * .45)));
-        double maxAboveBaseline = multilineResult.Lines.Count > 0
-            ? multilineResult.Lines.Max(m => (double)Math.Max(0, m.Baseline - m.Top))
-            : medianHeight * .8;
-        double maxBelowBaseline = multilineResult.Lines.Count > 0
-            ? multilineResult.Lines.Max(m => (double)Math.Max(0, m.Bottom - m.Baseline))
-            : medianHeight * .15;
-        int baselineFromRowTop = Math.Max(1, (int)Math.Round(maxAboveBaseline * scale));
-        int minimumRowAdvance = (int)Math.Ceiling((maxAboveBaseline + maxBelowBaseline + 1) * scale);
+        // The output row has a stable height. Every glyph is positioned by its
+        // offset from the bottom of its original source row, not by a guessed baseline.
+        int rowContentHeight = Math.Max(1, (int)Math.Round(medianHeight * scale));
+        int minimumRowAdvance = rowContentHeight;
         int rowAdvance = Math.Max(minimumRowAdvance, Math.Max(1, (int)Math.Round(
             multilineResult.MedianRowPitch > 0 ? multilineResult.MedianRowPitch * scale : medianHeight * scale * 1.25)));
         double bodyLeft = multilineResult.Lines.Count > 0
@@ -363,27 +365,47 @@ public static class ReflowPage
             var boxes = segment_line_units(mask, line);
             lineUnitCounts.Add(boxes.Count);
             allSegmentBoxes.AddRange(boxes);
-            int lineBaseline = metrics?.Baseline ?? line.Y2;
+            // Expand threshold-derived ink boxes before cropping grayscale. This
+            // retains faint antialiased edge pixels that are outside the dark mask.
+            const int glyphPadding = 2;
+            var paddedBoxes = boxes.Select(b => ImageUtils.ExpandBox(
+                b, gray.GetLength(1), gray.GetLength(0), glyphPadding)).ToList();
+            // Neighboring crops must never overlap: otherwise a neighboring glyph's
+            // antialias pixels could be copied twice. Split the inter-glyph whitespace
+            // at its midpoint when the safety borders meet.
+            for (int bi = 1; bi < paddedBoxes.Count; bi++)
+            {
+                var left = paddedBoxes[bi - 1];
+                var right = paddedBoxes[bi];
+                if (left.X2 >= right.X1)
+                {
+                    int split = (boxes[bi - 1].X2 + boxes[bi].X1) / 2;
+                    paddedBoxes[bi - 1] = (left.X1, left.Y1, split, left.Y2);
+                    paddedBoxes[bi] = (split + 1, right.Y1, right.X2, right.Y2);
+                }
+            }
             var rawGaps = new List<int>();
-            for (int j = 1; j < boxes.Count; j++) rawGaps.Add(Math.Max(0, boxes[j].X1 - boxes[j - 1].X2 - 1));
+            for (int j = 1; j < paddedBoxes.Count; j++)
+                rawGaps.Add(Math.Max(0, paddedBoxes[j].X1 - paddedBoxes[j - 1].X2 - 1));
             var positiveGaps = rawGaps.Where(g => g > 0).Select(g => (double)g).ToArray();
             double typicalGap = positiveGaps.Length > 0 ? Median(positiveGaps) : 0;
             double gapLimit = positiveGaps.Length > 0 ? Math.Max(typicalGap * 1.8, Percentile(positiveGaps, 75)) : 0;
 
             for (int bi = 0; bi < boxes.Count; bi++)
             {
-                var box = boxes[bi];
-                int sourceWordGap = bi == 0 ? 0 : Math.Max(0, box.X1 - boxes[bi - 1].X2 - 1);
+                var inkBox = boxes[bi];
+                var cropBox = paddedBoxes[bi];
+                int sourceWordGap = bi == 0 ? 0 : Math.Max(0, cropBox.X1 - paddedBoxes[bi - 1].X2 - 1);
                 int scaledGap = (int)Math.Round(sourceWordGap * scale);
-                var crop = ImageUtils.ResizeCrop(gray, box, scale);
-                // Negative values are intentional: punctuation such as comma may
-                // sit below the baseline and must remain below it after reflow.
-                float baselineOffset = lineBaseline - box.Y1;
-                units.Add(new LayoutUnit(crop, scaledGap, li, box, baselineOffset));
+                var crop = ImageUtils.ResizeCrop(gray, cropBox, scale);
+                float bottomOffset = line.Y2 - cropBox.Y2;
+                units.Add(new LayoutUnit(crop, scaledGap, li, cropBox, bottomOffset, line.Height));
                 unitDebug.Add(new
                 {
-                    source_line = li, source_box = new[] { box.X1, box.Y1, box.X2, box.Y2 },
-                    source_baseline = lineBaseline, baseline_offset = baselineOffset,
+                    source_line = li,
+                    source_ink_box = new[] { inkBox.X1, inkBox.Y1, inkBox.X2, inkBox.Y2 },
+                    source_crop_box = new[] { cropBox.X1, cropBox.Y1, cropBox.X2, cropBox.Y2 },
+                    source_row_bottom = line.Y2, bottom_offset = bottomOffset,
                     source_gap_before = sourceWordGap,
                     gap_class = sourceWordGap > gapLimit ? "wide" : "normal",
                     scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) }
@@ -412,7 +434,7 @@ public static class ReflowPage
         if (!units.Any(u => u is LayoutUnit)) throw new InvalidOperationException("Rows were detected but no glyph units could be segmented.");
         int outputLineGap = Math.Max(2, rowAdvance - (int)Math.Round(medianHeight * scale));
         var (pages, placements) = paginate_units(units, outputWidth, outputHeight, margin,
-            rowAdvance, baselineFromRowTop, paragraphGap);
+            rowAdvance, rowContentHeight, paragraphGap);
         var pagePaths = new List<string>();
         for (int i = 0; i < pages.Count; i++)
         {
@@ -428,8 +450,8 @@ public static class ReflowPage
             UnitsPerSourceLine = lineUnitCounts, SourceLineBoxes = lines, MedianSourceLineHeight = medianHeight,
             EffectiveScale = scale, TargetXHeight = targetXHeight, OutputLineGap = outputLineGap,
             PageCount = pages.Count, Placements = placements, Units = unitDebug, MultilineAnalysis = multilineResult,
-            Method = "horizontal-projection glyph bands; no horizontal-stroke deletion; baseline-relative placement; indentation/short-line paragraph flushing; no OCR",
-            FidelityNote = "Baseline-aware Chinese-oriented image reflow; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
+            Method = "horizontal-projection glyph bands; padded grayscale crops; fixed source-row-bottom alignment; cubic enlargement; indentation/short-line paragraph flushing; no OCR",
+            FidelityNote = "Fixed-row-bottom-aligned Chinese-oriented image reflow; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
         };
         File.WriteAllText(Path.Combine(outputDir, "05_reflow_report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         return report;
