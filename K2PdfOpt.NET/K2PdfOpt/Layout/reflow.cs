@@ -124,7 +124,8 @@ public static class ReflowPage
         return (merged, mask);
     }
 
-    public static List<(int X1, int Y1, int X2, int Y2)> segment_line_units(byte[,] mask, DetectedLine line)
+    [Obsolete("Use segment_line_units")]
+    public static List<(int X1, int Y1, int X2, int Y2)> _segment_line_units(byte[,] mask, DetectedLine line)
     {
         var roi = ImageUtils.Crop(mask, line.X1, line.Y1, line.X2, line.Y2);
         int rh = roi.GetLength(0), rw = roi.GetLength(1);
@@ -164,6 +165,121 @@ public static class ReflowPage
             if (maxY < minY || ink < 2) continue;
             units.Add((line.X1 + run.Start, line.Y1 + minY, line.X1 + run.End, line.Y1 + maxY));
         }
+        return units;
+    }
+
+    // _segment_line_units处理结果中，“一”字可能忽略和位置错误
+    public static List<(int X1, int Y1, int X2, int Y2)> segment_line_units(
+    byte[,] mask,
+    DetectedLine line)
+    {
+        // 保留原始文字行二值图。
+        // 不再通过形态学开运算删除长横线，
+        // 否则汉字“一”及其他横笔画会被删除。
+        var roi = ImageUtils.Crop(
+            mask,
+            line.X1,
+            line.Y1,
+            line.X2,
+            line.Y2);
+
+        int rh = roi.GetLength(0);
+        int rw = roi.GetLength(1);
+
+        // 垂直投影：统计每一列的前景像素数量。
+        var projection = new int[rw];
+
+        for (int x = 0; x < rw; x++)
+        {
+            for (int y = 0; y < rh; y++)
+            {
+                if (roi[y, x] > 0)
+                    projection[x]++;
+            }
+        }
+
+        // 找出连续的非空列。
+        var runs = new List<(int Start, int End)>();
+
+        int x0 = 0;
+
+        while (x0 < rw)
+        {
+            if (projection[x0] == 0)
+            {
+                x0++;
+                continue;
+            }
+
+            int start = x0;
+
+            while (x0 + 1 < rw &&
+                   projection[x0 + 1] > 0)
+            {
+                x0++;
+            }
+
+            runs.Add((start, x0));
+            x0++;
+        }
+
+        // 合并很小的空隙。
+        // 汉字内部可能存在断开的笔画，
+        // 不应把它们轻易拆成多个独立单元。
+        var merged = new List<(int Start, int End)>();
+
+        int mergeGap = Math.Max(
+            1,
+            (int)Math.Round(line.Height * 0.08));
+
+        foreach (var run in runs)
+        {
+            if (merged.Count > 0 &&
+                run.Start - merged[^1].End - 1 <= mergeGap)
+            {
+                merged[^1] = (
+                    merged[^1].Start,
+                    run.End);
+            }
+            else
+            {
+                merged.Add(run);
+            }
+        }
+
+        var units =
+            new List<(int X1, int Y1, int X2, int Y2)>();
+
+        foreach (var run in merged)
+        {
+            int minY = rh;
+            int maxY = -1;
+            int ink = 0;
+
+            for (int y = 0; y < rh; y++)
+            {
+                for (int x = run.Start; x <= run.End; x++)
+                {
+                    if (roi[y, x] == 0)
+                        continue;
+
+                    minY = Math.Min(minY, y);
+                    maxY = Math.Max(maxY, y);
+                    ink++;
+                }
+            }
+
+            // 不再丢弃只有一个前景像素的区域。
+            if (maxY < minY || ink < 1)
+                continue;
+
+            units.Add((
+                line.X1 + run.Start,
+                line.Y1 + minY,
+                line.X1 + run.End,
+                line.Y1 + maxY));
+        }
+
         return units;
     }
 
@@ -246,7 +362,7 @@ public static class ReflowPage
 
         double medianHeight = Median(lines.Select(l => (double)l.Height));
         double scale = Math.Min(3.0, targetXHeight / Math.Max(1.0, medianHeight * .82));
-        var units = new List<object>(); var unitDebug = new List<object>(); var lineUnitCounts = new List<int>();
+        var units = new List<object>(); var unitDebug = new List<object>(); var lineUnitCounts = new List<int>(); var segmentedBoxes = new List<(int X1, int Y1, int X2, int Y2)>();
         var sourceGaps = new List<int>();
         for (int i = 0; i < lines.Count - 1; i++) sourceGaps.Add(Math.Max(0, lines[i + 1].Y1 - lines[i].Y2 - 1));
         var normalGaps = sourceGaps.Where(g => g <= Math.Max(8, medianHeight * 1.2)).Select(g => (double)g).ToArray();
@@ -269,6 +385,8 @@ public static class ReflowPage
             }
             var boxes = segment_line_units(mask, line);
             lineUnitCounts.Add(boxes.Count);
+            // 保存每个字符切割单元的原图坐标。
+            segmentedBoxes.AddRange(boxes);
             var rawGaps = new List<int>();
             for (int j = 1; j < boxes.Count; j++) rawGaps.Add(Math.Max(0, boxes[j].X1 - boxes[j - 1].X2 - 1));
             var positiveGaps = rawGaps.Where(g => g > 0).Select(g => (double)g).ToArray();
@@ -284,6 +402,11 @@ public static class ReflowPage
                     gap_class = sourceGap > gapLimit ? "wide" : "normal", scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) } });
             }
         }
+        // 输出字符切割调试图。
+        ImageUtils.SaveSegmentOverlay(
+            gray,
+            segmentedBoxes,
+            Path.Combine(outputDir, "03__detected_segmented_units.png"));
         if (!units.Any(u => u is LayoutUnit)) throw new InvalidOperationException("Rows were detected but no glyph units could be segmented.");
         var ordinary = sourceGaps.Where(g => g <= Math.Max(8, medianHeight * 1.2)).Select(g => (double)g).ToArray();
         double medianGap = ordinary.Length > 0 ? Median(ordinary) : medianHeight * .35;

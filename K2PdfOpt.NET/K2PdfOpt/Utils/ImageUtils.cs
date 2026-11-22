@@ -120,6 +120,66 @@ public static class ImageUtils
         data.SaveTo(stream);
     }
 
+    public static void SaveSegmentOverlay(
+    byte[,] gray,
+    IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes,
+    string path)
+    {
+        Directory.CreateDirectory(
+            Path.GetDirectoryName(Path.GetFullPath(path))!);
+
+        using var bitmap = ToBitmap(gray);
+        using var canvas = new SKCanvas(bitmap);
+
+        using var boxPaint = new SKPaint
+        {
+            Color = new SKColor(0, 180, 70),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.5f,
+            IsAntialias = true
+        };
+
+        using var textPaint = new SKPaint
+        {
+            Color = new SKColor(0, 100, 220),
+            TextSize = 11,
+            IsAntialias = true
+        };
+
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            var b = boxes[i];
+
+            var rect = new SKRect(
+                b.X1,
+                b.Y1,
+                b.X2 + 1,
+                b.Y2 + 1);
+
+            canvas.DrawRect(rect, boxPaint);
+
+            canvas.DrawText(
+                i.ToString(),
+                b.X1,
+                Math.Max(11, b.Y1 - 2),
+                textPaint);
+        }
+
+        canvas.Flush();
+
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(
+            SKEncodedImageFormat.Png,
+            100);
+
+        using var stream = File.Open(
+            path,
+            FileMode.Create,
+            FileAccess.Write);
+
+        data.SaveTo(stream);
+    }
+
     public static byte[,] Paste(byte[,] destination, byte[,] source, int x, int y)
     {
         for (var sy = 0; sy < source.GetLength(0); sy++)
