@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\K2PdfOpt.Netv6\K2PdfOpt.NETv6.csproj" />
     <ProjectReference Include="..\K2PdfOpt.NET\K2PdfOpt.NET.csproj" />
+    <ProjectReference Include="..\K2Reflow\K2Reflow.csproj" />
     <Content Include="Resources\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
