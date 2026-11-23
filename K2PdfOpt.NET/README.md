@@ -136,3 +136,22 @@ This is important for PNGs where RGB is black everywhere and the alpha channel s
 the actual ink coverage (transparent paper, partially transparent antialiased glyphs).
 Without this step, an RGB-only grayscale conversion incorrectly interprets the whole
 page as black and row detection reports no useful text rows.
+
+
+## Geometry-only CJK / Latin layout analysis
+
+The project now adds `TextLayoutAnalyzer` in `K2PdfOpt/Analysis/multiline.cs`. It does not
+recognize characters or use OCR. It estimates layout type from glyph-box width/height
+variation, square-cell regularity, relative gaps, short-glyph frequency, and baseline
+residuals. It reports `Unknown`, `Cjk`, `Latin`, or `Mixed`, with diagnostic scores and
+per-gap labels in `05_reflow_report.json`.
+
+This is deliberately an addition to, not a claim of reproducing, upstream k2pdfopt.
+k2pdfopt 2.55 does not perform language classification. It uses `lcheight` as a
+normalization reference for `textwords_add_word_gaps()` and passes detected word regions
+to `wrapbmp_add()`. Our geometry classifier is used only to decide whether a continuation
+row should receive a small synthetic word gap: CJK gets none; confidently Latin lines get
+a conservative x-height-relative gap; hyphen-like line endings suppress that inserted gap.
+Mixed/uncertain lines are conservative and only get a gap when the line exhibits actual
+wide-gap evidence. Inspect `TextLayoutAnalyses` and per-unit `line_layout_type` in the
+JSON report before tuning thresholds for a particular scan collection.

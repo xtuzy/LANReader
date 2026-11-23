@@ -79,6 +79,7 @@ public sealed class ReflowReport
     public List<Placement> Placements { get; set; } = [];
     public List<object> Units { get; set; } = [];
     public MultilineParams MultilineAnalysis { get; set; } = new();
+    public List<TextLayoutAnalysis> TextLayoutAnalyses { get; set; } = [];
     public string Method { get; set; } = "";
     public string FidelityNote { get; set; } = "";
 }
@@ -460,6 +461,9 @@ public static class ReflowPage
         // Seam reference from several full-height glyphs at the previous row END.
         // The literal final glyph is not trusted because it may be punctuation or 一.
         SeamBaselineEstimate? previousTailSeam = null;
+        var textLayoutAnalyses = new List<TextLayoutAnalysis>();
+        TextLayoutAnalysis? previousTextLayout = null;
+        bool previousLineEndsWithHyphenLikeMark = false;
 
         for (int li = 0; li < lines.Count; li++)
         {
@@ -488,6 +492,12 @@ public static class ReflowPage
             // scanned-page tilt/curl and prevents thin 一 strokes or punctuation
             // from defining the baseline for the whole row.
             var localBaselines = estimate_local_baselines(boxes, line);
+            var textLayout = TextLayoutAnalyzer.Analyze(boxes, localBaselines, line.Height);
+            textLayoutAnalyses.Add(textLayout);
+            int lineJoinGap = li > 0 && !startsParagraph && previousTextLayout is not null
+                ? TextLayoutAnalyzer.GetLineJoinGap(previousTextLayout, textLayout,
+                    previousLineEndsWithHyphenLikeMark, scale)
+                : 0;
             float seamShift = 0f;
             var currentHeadSeam = estimate_seam_baseline(boxes, localBaselines, line, fromEnd: false, maxGlyphs: 5);
             if (!startsParagraph && previousTailSeam is not null && currentHeadSeam is not null)
@@ -528,8 +538,10 @@ public static class ReflowPage
             {
                 var inkBox = boxes[bi];
                 var cropBox = paddedBoxes[bi];
-                int sourceWordGap = bi == 0 ? 0 : Math.Max(0, cropBox.X1 - paddedBoxes[bi - 1].X2 - 1);
-                int scaledGap = (int)Math.Round(sourceWordGap * scale);
+                int sourceWordGap = bi == 0
+                    ? (lineJoinGap > 0 ? (int)Math.Round(lineJoinGap / Math.Max(scale, 1e-6)) : 0)
+                    : Math.Max(0, cropBox.X1 - paddedBoxes[bi - 1].X2 - 1);
+                int scaledGap = bi == 0 ? lineJoinGap : (int)Math.Round(sourceWordGap * scale);
                 var crop = ImageUtils.ResizeCrop(gray, cropBox, scale);
                 float localBaseline = localBaselines[bi];
                 // Keep the glyph's actual vertical location within its source row.
@@ -557,7 +569,12 @@ public static class ReflowPage
                     scaled_top_offset = scaledTopOffset,
                     bottom_offset_legacy = bottomOffset,
                     source_gap_before = sourceWordGap,
-                    gap_class = sourceWordGap > gapLimit ? "wide" : "normal",
+                    gap_class = bi == 0 && lineJoinGap > 0 ? "cross_line_word_space" :
+                        (bi > 0 && textLayout.Gaps.Count >= bi ? textLayout.Gaps[bi - 1].Kind.ToString() : "line_start"),
+                    line_layout_type = textLayout.Type.ToString(),
+                    line_latin_score = textLayout.LatinScore,
+                    line_cjk_score = textLayout.CjkScore,
+                    line_join_gap_scaled = lineJoinGap,
                     scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) }
                 });
             }
@@ -569,6 +586,8 @@ public static class ReflowPage
             {
                 OffsetFromRowTop = currentTailSeam.OffsetFromRowTop + seamShift
             };
+            previousTextLayout = textLayout;
+            previousLineEndsWithHyphenLikeMark = textLayout.HasTrailingHyphenLikeMark;
 
             // A short final line ends the paragraph. Centered headings are isolated
             // both before and after so they cannot flow into body text.
@@ -588,6 +607,8 @@ public static class ReflowPage
                 // The next source line starts a new paragraph, so it must not inherit
                 // the previous paragraph's seam baseline correction.
                 previousTailSeam = null;
+                previousTextLayout = null;
+                previousLineEndsWithHyphenLikeMark = false;
             }
         }
         ImageUtils.SaveSegmentOverlay(gray, allSegmentBoxes,
@@ -611,8 +632,9 @@ public static class ReflowPage
             UnitsPerSourceLine = lineUnitCounts, SourceLineBoxes = lines, MedianSourceLineHeight = medianHeight,
             EffectiveScale = scale, TargetXHeight = targetXHeight, OutputLineGap = outputLineGap,
             PageCount = pages.Count, Placements = placements, Units = unitDebug, MultilineAnalysis = multilineResult,
-            Method = "horizontal-projection glyph bands; padded grayscale crops; preserve source glyph-top offsets; character-group seam baseline matching (last/first up to five full-height glyphs; punctuation and thin strokes excluded); cubic enlargement; indentation/short-line paragraph flushing; no OCR",
-            FidelityNote = "Chinese-oriented image reflow preserves each glyph's original vertical position within its source row and shifts continuation rows by matching median local baselines from up to five full-height glyphs at the previous row end and next row start, excluding short punctuation and horizontal strokes; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
+            TextLayoutAnalyses = textLayoutAnalyses,
+            Method = "horizontal-projection glyph bands; geometry-only CJK/Latin layout scoring; x-height-normalized gap analysis; CJK rows join without synthetic word space; Latin continuation rows receive an estimated word gap; padded grayscale crops; preserve source glyph-top offsets; character-group seam baseline matching (last/first up to five full-height glyphs; punctuation and thin strokes excluded); cubic enlargement; indentation/short-line paragraph flushing; no OCR",
+            FidelityNote = "Added geometry-only layout classification as a supplemental heuristic; upstream k2pdfopt does not classify CJK/Latin and instead detects word gaps relative to TEXTROW.lcheight. This implementation estimates CJK/Latin/Mixed from glyph-box geometry and inserts a conservative line-join space only for likely Latin continuation rows. It is not OCR and can misclassify short or mixed lines. Upstream exact textwords_add_word_gaps logic, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
         };
         File.WriteAllText(Path.Combine(outputDir, "05_reflow_report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         return report;
