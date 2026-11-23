@@ -155,3 +155,28 @@ a conservative x-height-relative gap; hyphen-like line endings suppress that ins
 Mixed/uncertain lines are conservative and only get a gap when the line exhibits actual
 wide-gap evidence. Inspect `TextLayoutAnalyses` and per-unit `line_layout_type` in the
 JSON report before tuning thresholds for a particular scan collection.
+
+
+## Local CJK / Latin run and gap analysis
+
+The layout analysis now keeps whole-row scores only as diagnostics and performs a
+second, local pass over neighbouring glyph boxes:
+
+- each glyph receives a smoothed geometry label (`Cjk`, `Latin`, `Punctuation`, or
+  `Unknown`) based on a five-glyph neighbourhood of width/height ratios;
+- consecutive labels are grouped into `Runs` with source glyph index ranges and
+  geometry statistics;
+- each inter-glyph gap is classified independently. CJK-to-CJK gaps are never
+  converted into synthetic word spaces; a sufficiently large gap between locally
+  Latin-labelled glyphs is labelled `Word`; mixed/uncertain boundaries remain
+  `Ambiguous` and preserve their measured source spacing;
+- line-join spacing now consults the last non-punctuation run of the previous row and
+  the first non-punctuation run of the next row, instead of requiring both entire rows
+  to be classified `Latin`. A hyphen-like trailing mark still suppresses added space.
+
+`05_reflow_report.json` now includes `TextLayoutAnalyses[].Runs` and each gap's
+`LeftRunKind`, `RightRunKind`, and `DecisionReason`. This remains a geometry heuristic:
+visual boxes cannot reliably distinguish every Latin letter from every CJK glyph,
+and a projection-based connected region can contain multiple touching letters.
+The analysis intentionally preserves ambiguous spacing rather than inventing a
+space at uncertain mixed-script boundaries.

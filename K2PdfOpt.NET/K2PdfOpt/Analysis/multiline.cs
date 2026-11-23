@@ -62,7 +62,34 @@ public sealed class GlyphGapAnalysis
     public GapKind Kind { get; set; }
     public string KindName => Kind.ToString();
     public double NormalizedGap { get; set; }
+    public TextRunKind LeftRunKind { get; set; }
+    public TextRunKind RightRunKind { get; set; }
+    public double LocalLatinScore { get; set; }
+    public double LocalCjkScore { get; set; }
+    public string DecisionReason { get; set; } = "insufficient_evidence";
 }
+
+public enum TextRunKind
+{
+    Unknown,
+    Cjk,
+    Latin,
+    NumericOrLatin,
+    Punctuation
+}
+
+public sealed class TextRunAnalysis
+{
+    public int StartGlyphIndex { get; set; }
+    public int EndGlyphIndex { get; set; }
+    public TextRunKind Kind { get; set; }
+    public string KindName => Kind.ToString();
+    public double MedianWidthHeightRatio { get; set; }
+    public double WidthVariation { get; set; }
+    public double HeightVariation { get; set; }
+    public double Confidence { get; set; }
+}
+
 
 /// <summary>
 /// Geometry-only layout classification. It does not recognize glyph identities
@@ -87,6 +114,9 @@ public sealed class TextLayoutAnalysis
     public bool HasWordGapEvidence { get; set; }
     public bool HasTrailingHyphenLikeMark { get; set; }
     public List<GlyphGapAnalysis> Gaps { get; set; } = [];
+    public List<TextRunAnalysis> Runs { get; set; } = [];
+    public TextRunKind LeadingRunKind { get; set; } = TextRunKind.Unknown;
+    public TextRunKind TrailingRunKind { get; set; } = TextRunKind.Unknown;
 }
 
 /// <summary>
@@ -116,6 +146,84 @@ public static class TextLayoutAnalyzer
     }
 
     private static double Saturate(double value) => Math.Clamp(value, 0, 1);
+
+    private static TextRunKind[] ClassifyGlyphRuns(
+        IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes,
+        double medianHeight)
+    {
+        int n = boxes.Count;
+        var raw = new TextRunKind[n];
+        var ratios = boxes.Select(b => (b.X2 - b.X1 + 1.0) /
+            Math.Max(1.0, b.Y2 - b.Y1 + 1.0)).ToArray();
+        var heights = boxes.Select(b => (double)(b.Y2 - b.Y1 + 1)).ToArray();
+
+        for (int i = 0; i < n; i++)
+        {
+            // Short/tiny components are punctuation candidates; do not let them
+            // decide the script of their neighbours.
+            if (heights[i] < medianHeight * .48 || ratios[i] < .16)
+            {
+                raw[i] = TextRunKind.Punctuation;
+                continue;
+            }
+
+            int lo = Math.Max(0, i - 2), hi = Math.Min(n - 1, i + 2);
+            var neighborhood = Enumerable.Range(lo, hi - lo + 1)
+                .Where(j => heights[j] >= medianHeight * .48 && ratios[j] >= .16)
+                .Select(j => ratios[j]).Order().ToArray();
+            double localRatio = neighborhood.Length == 0 ? ratios[i] :
+                neighborhood[neighborhood.Length / 2];
+
+            // A single Latin W/M or a narrow Chinese glyph should not flip a run:
+            // use a five-glyph local median rather than a hard per-box decision.
+            raw[i] = localRatio <= .73 ? TextRunKind.Latin :
+                     localRatio >= .86 && localRatio <= 1.42 ? TextRunKind.Cjk :
+                     TextRunKind.Unknown;
+        }
+
+        // Smooth isolated classifications only when both adjacent non-punctuation
+        // glyphs agree. Preserve real script transitions in mixed lines.
+        var smoothed = (TextRunKind[])raw.Clone();
+        for (int i = 1; i + 1 < n; i++)
+            if (raw[i] == TextRunKind.Unknown && raw[i - 1] == raw[i + 1] &&
+                raw[i - 1] is TextRunKind.Cjk or TextRunKind.Latin)
+                smoothed[i] = raw[i - 1];
+        return smoothed;
+    }
+
+    private static List<TextRunAnalysis> BuildRuns(
+        IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes,
+        TextRunKind[] kinds)
+    {
+        var runs = new List<TextRunAnalysis>();
+        int i = 0;
+        while (i < kinds.Length)
+        {
+            int start = i;
+            TextRunKind kind = kinds[i];
+            int end = i;
+            while (end + 1 < kinds.Length && kinds[end + 1] == kind) end++;
+            var widths = Enumerable.Range(start, end - start + 1)
+                .Select(j => (double)(boxes[j].X2 - boxes[j].X1 + 1)).ToArray();
+            var heights = Enumerable.Range(start, end - start + 1)
+                .Select(j => (double)(boxes[j].Y2 - boxes[j].Y1 + 1)).ToArray();
+            var ratios = widths.Zip(heights, (w, h) => w / Math.Max(1, h)).ToArray();
+            runs.Add(new TextRunAnalysis
+            {
+                StartGlyphIndex = start,
+                EndGlyphIndex = end,
+                Kind = kind,
+                MedianWidthHeightRatio = Median(ratios),
+                WidthVariation = Cv(widths),
+                HeightVariation = Cv(heights),
+                Confidence = kind == TextRunKind.Unknown ? .25 :
+                    kind == TextRunKind.Punctuation ? .45 :
+                    Math.Clamp(Math.Abs(Median(ratios) - (kind == TextRunKind.Cjk ? 1.0 : .5)) / .5, .35, .95)
+            });
+            i = end + 1;
+        }
+        return runs;
+    }
 
     public static TextLayoutAnalysis Analyze(
         IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes,
@@ -211,23 +319,53 @@ public static class TextLayoutAnalyzer
         else
             result.Type = TextLayoutType.Unknown;
 
-        // Preserve measured gaps. The analyzer labels them; it does not insert
-        // artificial spaces into CJK text. Latin word gaps are normalized to body
-        // glyph height, mirroring k2pdfopt's lcheight-relative threshold strategy.
+        // Classify local runs first. Unlike the previous implementation, the gap
+        // decision below does not depend on the whole-row CJK/Latin label.
+        var glyphKinds = ClassifyGlyphRuns(boxes, Math.Max(1, medianHeight));
+        result.Runs = BuildRuns(boxes, glyphKinds);
+        // Ignore punctuation at the seam when choosing the neighbouring text run.
+        // A comma/period at the physical row edge must not hide that the text itself
+        // is Latin (or CJK). Hyphen suppression is handled separately below.
+        result.LeadingRunKind = glyphKinds.FirstOrDefault(k => k != TextRunKind.Punctuation);
+        result.TrailingRunKind = glyphKinds.LastOrDefault(k => k != TextRunKind.Punctuation);
+
+        // Detect word spaces from local geometry. The baseline is the row's own
+        // median inter-glyph gap; a candidate must also exceed a fraction of glyph
+        // height. This is deliberately conservative for CJK, where normal tracking
+        // can be generous. Unknown/mixed boundaries retain their measured gap.
+        double ordinaryGap = Median(gaps.Where(g => g > 0).Select(g => (double)g));
+        double localWordThreshold = Math.Max(medianHeight * .24, ordinaryGap * 1.75);
         for (int i = 0; i < gaps.Count; i++)
         {
             double normalized = gaps[i] / Math.Max(1, medianHeight);
-            GapKind kind = GapKind.Ambiguous;
-            if (result.Type == TextLayoutType.Cjk)
+            var leftKind = glyphKinds[i];
+            var rightKind = glyphKinds[i + 1];
+            bool bothCjk = leftKind == TextRunKind.Cjk && rightKind == TextRunKind.Cjk;
+            bool hasLatin = leftKind == TextRunKind.Latin || rightKind == TextRunKind.Latin;
+            bool punctuationBoundary = leftKind == TextRunKind.Punctuation || rightKind == TextRunKind.Punctuation;
+            bool strongLargeGap = gaps[i] >= localWordThreshold && normalized >= .24;
+            GapKind kind;
+            string reason;
+            if (bothCjk)
+            {
                 kind = GapKind.Character;
-            else if (result.Type == TextLayoutType.Latin && normalized >= .28)
+                reason = "cjk_to_cjk_no_word_separator";
+            }
+            else if (strongLargeGap && hasLatin && !punctuationBoundary)
+            {
                 kind = GapKind.Word;
-            else if (result.Type == TextLayoutType.Latin && normalized < .28)
+                reason = "large_gap_between_latin_run_glyphs";
+            }
+            else if (normalized < .16)
+            {
                 kind = GapKind.Character;
-            else if (result.Type == TextLayoutType.Mixed && normalized >= .34 && result.HasWordGapEvidence)
-                kind = GapKind.Word;
-            else if (result.Type == TextLayoutType.Mixed && normalized < .20)
-                kind = GapKind.Character;
+                reason = "small_local_gap";
+            }
+            else
+            {
+                kind = GapKind.Ambiguous;
+                reason = "mixed_or_insufficient_local_evidence_preserve_gap";
+            }
 
             result.Gaps.Add(new GlyphGapAnalysis
             {
@@ -235,32 +373,38 @@ public static class TextLayoutAnalyzer
                 RightGlyphIndex = i + 1,
                 SourceGap = gaps[i],
                 Kind = kind,
-                NormalizedGap = normalized
+                NormalizedGap = normalized,
+                LeftRunKind = leftKind,
+                RightRunKind = rightKind,
+                LocalLatinScore = hasLatin ? .75 : .15,
+                LocalCjkScore = bothCjk ? .85 : leftKind == TextRunKind.Cjk || rightKind == TextRunKind.Cjk ? .55 : .15,
+                DecisionReason = reason
             });
         }
 
         // k2pdfopt's default automatic word-space lower bound is about 0.20 of
         // lowercase-o height. Here x-height is approximated by median body glyph
         // height because there is no OCR/font model.
-        result.EstimatedWordGap = result.Type switch
-        {
-            TextLayoutType.Latin => Math.Max(1, medianHeight * .25),
-            TextLayoutType.Mixed when result.HasWordGapEvidence => Math.Max(1, medianHeight * .22),
-            _ => 0
-        };
+        result.EstimatedWordGap = Math.Max(1, medianHeight * .24);
         return result;
     }
 
-    /// <summary>Spacing inserted between two source rows when their text streams merge.</summary>
+    /// <summary>
+    /// Join two wrapped source rows using the local script evidence at the seam.
+    /// Whole-row labels are intentionally not used: a mixed row may end in Latin
+    /// while the next row begins with Latin, or vice versa.
+    /// </summary>
     public static int GetLineJoinGap(TextLayoutAnalysis previous, TextLayoutAnalysis current,
         bool previousEndsWithHyphenLikeMark, double scale)
     {
-        if (previousEndsWithHyphenLikeMark) return 0; // likely word split with hyphen
-        bool latinContinuation = previous.Type == TextLayoutType.Latin && current.Type == TextLayoutType.Latin;
-        bool mixedWithGapEvidence =
-            (previous.Type == TextLayoutType.Mixed || current.Type == TextLayoutType.Mixed) &&
-            (previous.HasWordGapEvidence || current.HasWordGapEvidence);
-        if (!latinContinuation && !mixedWithGapEvidence) return 0;
+        if (previousEndsWithHyphenLikeMark) return 0;
+        var left = previous.TrailingRunKind;
+        var right = current.LeadingRunKind;
+        if (left == TextRunKind.Cjk && right == TextRunKind.Cjk) return 0;
+        bool latinSeam = left == TextRunKind.Latin && right == TextRunKind.Latin;
+        // A Latin run meeting an unknown boundary is not enough evidence to invent
+        // a space. Preserve the original source gap instead.
+        if (!latinSeam) return 0;
         return Math.Max(0, (int)Math.Round(
             Math.Max(previous.EstimatedWordGap, current.EstimatedWordGap) * scale));
     }
