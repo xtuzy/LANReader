@@ -59,3 +59,12 @@ The order is conditional/recursive, not one fixed straight-line chain:
 | Paragraph starts | `Analysis/multiline.cs` + `Layout/reflow.cs:RunCore` | Detects indentation, centered lines and large vertical gaps |
 | Paragraph flush | `Layout/reflow.cs:ParagraphBreak` | Flushes before new paragraphs and after short final lines / centered headings |
 | Segmentation diagnostics | `Utils/ImageUtils.cs:SaveSegmentOverlay` | Writes `04_segmented_units.png` with green unit boxes |
+
+
+## Latest C# reflow corrections
+
+- `LayoutUnit.BaselineOffset` was replaced by signed `BottomOffset` and `SourceRowHeight`.
+- `ReflowPage.paginate_units` anchors each glyph crop to the fixed output row bottom.
+- `RunCore` expands each threshold-derived ink rectangle by 2 pixels before cropping grayscale and calculates the gap between padded rectangles.
+- `ImageUtils.Resize` now honors `cubic=true` using Catmull-Rom cubic interpolation.
+- `ImageUtils.ExpandBox` was added for bounded grayscale crop padding.

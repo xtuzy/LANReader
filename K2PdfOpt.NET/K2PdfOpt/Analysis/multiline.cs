@@ -340,9 +340,17 @@ public static class TextLayoutAnalyzer
             double normalized = gaps[i] / Math.Max(1, medianHeight);
             var leftKind = glyphKinds[i];
             var rightKind = glyphKinds[i + 1];
-            bool bothCjk = leftKind == TextRunKind.Cjk && rightKind == TextRunKind.Cjk;
-            bool hasLatin = leftKind == TextRunKind.Latin || rightKind == TextRunKind.Latin;
-            bool punctuationBoundary = leftKind == TextRunKind.Punctuation || rightKind == TextRunKind.Punctuation;
+            // A comma/period belongs to the preceding token. For the gap after
+            // punctuation, inspect the preceding text glyph so "word, next" can
+            // still be recognized as a word boundary. Never treat the gap before
+            // punctuation as a word separator.
+            var semanticLeftKind = leftKind == TextRunKind.Punctuation && i > 0
+                ? glyphKinds[i - 1] : leftKind;
+            bool bothCjk = semanticLeftKind == TextRunKind.Cjk && rightKind == TextRunKind.Cjk;
+            bool hasLatin = semanticLeftKind is TextRunKind.Latin or TextRunKind.NumericOrLatin ||
+                            rightKind is TextRunKind.Latin or TextRunKind.NumericOrLatin;
+            bool punctuationBoundary = rightKind == TextRunKind.Punctuation ||
+                                       (leftKind == TextRunKind.Punctuation && i == 0);
             bool strongLargeGap = gaps[i] >= localWordThreshold && normalized >= .24;
             GapKind kind;
             string reason;
@@ -354,7 +362,7 @@ public static class TextLayoutAnalyzer
             else if (strongLargeGap && hasLatin && !punctuationBoundary)
             {
                 kind = GapKind.Word;
-                reason = "large_gap_between_latin_run_glyphs";
+                reason = "large_gap_between_latin_run_glyphs_or_after_punctuation";
             }
             else if (normalized < .16)
             {
@@ -401,9 +409,16 @@ public static class TextLayoutAnalyzer
         var left = previous.TrailingRunKind;
         var right = current.LeadingRunKind;
         if (left == TextRunKind.Cjk && right == TextRunKind.Cjk) return 0;
-        bool latinSeam = left == TextRunKind.Latin && right == TextRunKind.Latin;
-        // A Latin run meeting an unknown boundary is not enough evidence to invent
-        // a space. Preserve the original source gap instead.
+
+        // Edge glyphs can be unusual (capital I, narrow l, punctuation), so also
+        // consult each row's geometry score as a fallback. This is deliberately
+        // stricter than simply seeing one Latin-like glyph: both sides must show
+        // meaningful Latin evidence and neither side may be strongly CJK-dominant.
+        bool leftLatin = left is TextRunKind.Latin or TextRunKind.NumericOrLatin ||
+            (left == TextRunKind.Unknown && previous.LatinScore >= .50 && previous.CjkScore < .72);
+        bool rightLatin = right is TextRunKind.Latin or TextRunKind.NumericOrLatin ||
+            (right == TextRunKind.Unknown && current.LatinScore >= .50 && current.CjkScore < .72);
+        bool latinSeam = leftLatin && rightLatin;
         if (!latinSeam) return 0;
         return Math.Max(0, (int)Math.Round(
             Math.Max(previous.EstimatedWordGap, current.EstimatedWordGap) * scale));

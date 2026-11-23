@@ -180,3 +180,18 @@ visual boxes cannot reliably distinguish every Latin letter from every CJK glyph
 and a projection-based connected region can contain multiple touching letters.
 The analysis intentionally preserves ambiguous spacing rather than inventing a
 space at uncertain mixed-script boundaries.
+
+
+## Word-token reflow update
+
+The reflow stage now distinguishes source glyph segmentation from output wrapping units:
+
+- `04_segmented_units.png` shows individual source glyph/component crops.
+- `04_word_tokens.png` shows the composed output tokens.
+- Latin-like glyph runs are assembled into word tokens using the original, unpadded ink-box gaps. The 2-pixel grayscale crop padding is never used to decide whether a word boundary exists.
+- A Latin word is pasted and wrapped as one bitmap token, so normal line wrapping cannot split `paratroopers` into `paratroo` / `pers`.
+- CJK glyphs remain independently wrappable, while punctuation is attached to its preceding token. Script transitions such as `GDP增长` form token boundaries without automatically inserting a space.
+- If a Latin token is wider than the entire output line, the current fallback scales that token to fit rather than arbitrarily breaking it.
+- `05_reflow_report.json` records `SourceGlyphCount`, `WordTokenCount`, token kind, glyph count, and source glyph index range.
+
+This is an image-geometry heuristic, not OCR. It cannot reconstruct missing spaces if the source image contains no measurable gap and local glyph geometry is inconclusive. Cross-source-line Latin continuation uses a conservative estimated word gap. Discretionary hyphenation and the exact upstream `textwords_add_word_gaps()` / `WRAPBMP` algorithms are still not a byte-for-byte port.

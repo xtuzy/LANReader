@@ -19,14 +19,17 @@ public sealed class LayoutUnit
     /// <summary>Estimated source baseline Y at this glyph's horizontal center (page coordinates).</summary>
     public float SourceLocalBaseline { get; set; }
     public int SourceRowHeight { get; set; }
+    /// <summary>Latin words are atomic wrapping units; CJK units normally contain one glyph plus attached punctuation.</summary>
+    public string TokenKind { get; set; } = "glyph";
+    public int GlyphCount { get; set; } = 1;
     public int Width => Image.GetLength(1);
     public int Height => Image.GetLength(0);
     public LayoutUnit(byte[,] image, int gapBefore = 0, int sourceLine = -1,
         (int X1, int Y1, int X2, int Y2)? sourceBox = null,
         float bottomOffset = 0, int sourceRowHeight = 0, float sourceLocalBaseline = 0,
-        float topOffset = 0)
-        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight, SourceLocalBaseline, TopOffset) =
-           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight, sourceLocalBaseline, topOffset);
+        float topOffset = 0, string tokenKind = "glyph", int glyphCount = 1)
+        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight, SourceLocalBaseline, TopOffset, TokenKind, GlyphCount) =
+           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight, sourceLocalBaseline, topOffset, tokenKind, glyphCount);
 }
 
 public sealed class ParagraphBreak
@@ -57,6 +60,8 @@ public sealed class Placement
     public int Width { get; set; }
     public int Height { get; set; }
     public int GapBefore { get; set; }
+    public string TokenKind { get; set; } = "glyph";
+    public int GlyphCount { get; set; } = 1;
 }
 
 public sealed class ReflowReport
@@ -68,6 +73,8 @@ public sealed class ReflowReport
     public int[] OutputSize { get; set; } = [];
     public int DetectedLineCount { get; set; }
     public int SegmentedUnitCount { get; set; }
+    public int SourceGlyphCount { get; set; }
+    public int WordTokenCount { get; set; }
     public int ParagraphBreakCount { get; set; }
     public List<int> UnitsPerSourceLine { get; set; } = [];
     public List<DetectedLine> SourceLineBoxes { get; set; } = [];
@@ -301,6 +308,197 @@ public static class ReflowPage
         return new SeamBaselineEstimate(median, selected, selected.Select(i => localBaselines[i] - line.Y1).ToArray(), typicalHeight);
     }
 
+    private sealed class GlyphCrop
+    {
+        public required byte[,] Image { get; init; }
+        public required (int X1, int Y1, int X2, int Y2) InkBox { get; init; }
+        public required (int X1, int Y1, int X2, int Y2) CropBox { get; init; }
+        public required float LocalBaseline { get; init; }
+        public required float TopOffset { get; init; }
+        public required TextRunKind Kind { get; init; }
+    }
+
+    private sealed record BuiltToken(LayoutUnit Unit, int FirstGlyph, int LastGlyph, int SourceGap, string Reason);
+
+    private static double MedianPositive(IEnumerable<int> values)
+    {
+        var a = values.Where(v => v > 0).Order().ToArray();
+        if (a.Length == 0) return 0;
+        int m = a.Length / 2;
+        return a.Length % 2 == 1 ? a[m] : (a[m - 1] + a[m]) * .5;
+    }
+
+    /// <summary>
+    /// Builds the actual reflow units. Latin letters are grouped into indivisible
+    /// words; CJK glyphs remain individually wrappable; punctuation is attached
+    /// to its preceding token. Word boundaries are measured from the original ink
+    /// boxes, never from padded grayscale crop rectangles.
+    /// </summary>
+    private static List<BuiltToken> BuildWordTokens(
+        IReadOnlyList<GlyphCrop> glyphs,
+        TextLayoutAnalysis analysis,
+        int sourceLine,
+        int sourceRowHeight,
+        double scale,
+        int lineJoinGap,
+        double medianGlyphHeight)
+    {
+        var output = new List<BuiltToken>();
+        if (glyphs.Count == 0) return output;
+
+        var rawGaps = new int[Math.Max(0, glyphs.Count - 1)];
+        for (int i = 1; i < glyphs.Count; i++)
+            rawGaps[i - 1] = Math.Max(0, glyphs[i].InkBox.X1 - glyphs[i - 1].InkBox.X2 - 1);
+        double medianGap = MedianPositive(rawGaps);
+        double wordThreshold = Math.Max(medianGlyphHeight * .22, medianGap * 1.75);
+
+        bool IsPunctuation(TextRunKind k) => k == TextRunKind.Punctuation;
+        bool IsLatin(TextRunKind k) => k is TextRunKind.Latin or TextRunKind.NumericOrLatin;
+        bool IsCjk(TextRunKind k) => k == TextRunKind.Cjk;
+
+        bool IsWordBoundary(int leftIndex, int rightIndex)
+        {
+            int gap = rawGaps[leftIndex];
+            var left = glyphs[leftIndex].Kind;
+            var right = glyphs[rightIndex].Kind;
+            // Punctuation on the right belongs to the preceding token. When it is
+            // on the left, look through it to the preceding text glyph so a normal
+            // space after "word," can still terminate that word.
+            if (IsPunctuation(right)) return false;
+            var semanticLeft = IsPunctuation(left) && leftIndex > 0
+                ? glyphs[leftIndex - 1].Kind : left;
+            if (IsPunctuation(left) && leftIndex == 0) return false;
+            if (IsCjk(semanticLeft) && IsCjk(right)) return true; // CJK: one glyph per wrapping unit.
+
+            bool localLatin = IsLatin(semanticLeft) || IsLatin(right);
+            bool rowLatinEvidence = analysis.LatinScore >= .46 && analysis.CjkScore < .78;
+            bool explicitWord = leftIndex < analysis.Gaps.Count &&
+                                analysis.Gaps[leftIndex].Kind == GapKind.Word;
+            bool geometricWord = (localLatin || rowLatinEvidence) && gap >= wordThreshold &&
+                                 gap >= medianGlyphHeight * .22;
+            if ((explicitWord && (localLatin || rowLatinEvidence)) || geometricWord) return true;
+
+            // A script transition is a token boundary even when the source has no
+            // whitespace (e.g. "GDP增长"). It does not invent a space.
+            if ((IsLatin(semanticLeft) && IsCjk(right)) || (IsCjk(semanticLeft) && IsLatin(right))) return true;
+            // Unknown geometry must remain safely wrappable at glyph boundaries;
+            // only a row with positive Latin evidence is allowed to accumulate
+            // unknown glyphs into an atomic word token.
+            if (!localLatin && !rowLatinEvidence) return true;
+            return false;
+        }
+
+        var groups = new List<(int Start, int End, string Kind, int Gap, string Reason)>();
+        int start = 0;
+        int pendingGap = 0;
+        string pendingReason = "line_start";
+        for (int i = 1; i < glyphs.Count; i++)
+        {
+            bool split = IsWordBoundary(i - 1, i);
+            if (!split) continue;
+
+            var leftKind = glyphs[i - 1].Kind;
+            var rightKind = glyphs[i].Kind;
+            var semanticLeftKind = IsPunctuation(leftKind) && i > 1
+                ? glyphs[i - 2].Kind : leftKind;
+            bool latinWord = (IsLatin(semanticLeftKind) || IsLatin(leftKind)) &&
+                             (IsLatin(rightKind) || (analysis.LatinScore >= .46 && analysis.CjkScore < .78));
+            int gap = rawGaps[i - 1];
+            bool rowLatinEvidence = analysis.LatinScore >= .46 && analysis.CjkScore < .78;
+            string reason = ((IsLatin(semanticLeftKind) || IsLatin(leftKind) || IsLatin(rightKind) || rowLatinEvidence) &&
+                             rawGaps[i - 1] >= medianGlyphHeight * .18)
+                ? "latin_word_boundary"
+                : (IsCjk(leftKind) && IsCjk(rightKind) ? "cjk_glyph_boundary" : "script_transition");
+            string groupKind = Enumerable.Range(start, i - start).Any(j => IsLatin(glyphs[j].Kind))
+                ? "latin_word"
+                : Enumerable.Range(start, i - start).All(j => IsCjk(glyphs[j].Kind) || IsPunctuation(glyphs[j].Kind))
+                    ? "cjk_glyphs" : "mixed_or_unknown";
+            groups.Add((start, i - 1, groupKind, pendingGap, pendingReason));
+            start = i;
+            pendingGap = latinWord
+                ? Math.Max(gap, (int)Math.Round(medianGlyphHeight * .22))
+                : gap;
+            pendingReason = reason;
+        }
+        string finalKind = Enumerable.Range(start, glyphs.Count - start).Any(j => IsLatin(glyphs[j].Kind))
+            ? "latin_word"
+            : Enumerable.Range(start, glyphs.Count - start).All(j => IsCjk(glyphs[j].Kind) || IsPunctuation(glyphs[j].Kind))
+                ? "cjk_glyphs" : "mixed_or_unknown";
+        groups.Add((start, glyphs.Count - 1, finalKind, pendingGap, pendingReason));
+
+        // Attach punctuation-only groups to the preceding token. This prevents a
+        // comma/period from starting a visual line by itself.
+        for (int i = groups.Count - 1; i > 0; i--)
+        {
+            var g = groups[i];
+            bool punctuationOnly = Enumerable.Range(g.Start, g.End - g.Start + 1)
+                .All(j => IsPunctuation(glyphs[j].Kind));
+            if (!punctuationOnly) continue;
+            var prev = groups[i - 1];
+            groups[i - 1] = (prev.Start, g.End, prev.Kind, prev.Gap, prev.Reason);
+            groups.RemoveAt(i);
+        }
+
+        foreach (var group in groups)
+        {
+            int minY = Enumerable.Range(group.Start, group.End - group.Start + 1)
+                .Min(i => glyphs[i].CropBox.Y1);
+            int maxY = Enumerable.Range(group.Start, group.End - group.Start + 1)
+                .Max(i => glyphs[i].CropBox.Y2);
+            int totalWidth = 0;
+            for (int i = group.Start; i <= group.End; i++)
+            {
+                if (i > group.Start)
+                {
+                    var prev = glyphs[i - 1].CropBox;
+                    var cur = glyphs[i].CropBox;
+                    totalWidth += Math.Max(0, cur.X1 - prev.X2 - 1);
+                }
+                totalWidth += glyphs[i].Image.GetLength(1);
+            }
+            int tokenHeight = maxY - minY + 1;
+            var tokenImage = new byte[tokenHeight, Math.Max(1, totalWidth)];
+            for (int y = 0; y < tokenHeight; y++)
+                for (int x = 0; x < totalWidth; x++) tokenImage[y, x] = 255;
+
+            int cursorX = 0;
+            int unionX1 = int.MaxValue, unionX2 = int.MinValue;
+            int unionY1 = int.MaxValue, unionY2 = int.MinValue;
+            for (int i = group.Start; i <= group.End; i++)
+            {
+                var g = glyphs[i];
+                if (i > group.Start)
+                    cursorX += Math.Max(0, g.CropBox.X1 - glyphs[i - 1].CropBox.X2 - 1);
+                ImageUtils.Paste(tokenImage, g.Image, cursorX, g.CropBox.Y1 - minY);
+                cursorX += g.Image.GetLength(1);
+                unionX1 = Math.Min(unionX1, g.CropBox.X1);
+                unionX2 = Math.Max(unionX2, g.CropBox.X2);
+                unionY1 = Math.Min(unionY1, g.CropBox.Y1);
+                unionY2 = Math.Max(unionY2, g.CropBox.Y2);
+            }
+
+            int gapBefore = group.Start == 0
+                ? Math.Max(0, lineJoinGap)
+                : (int)Math.Round(group.Gap * scale);
+            // Preserve a minimum visible word separator after scaling. This avoids
+            // a source word gap becoming visually indistinguishable at small sizes.
+            if (group.Reason == "latin_word_boundary")
+                gapBefore = Math.Max(gapBefore, (int)Math.Round(medianGlyphHeight * scale * .20));
+
+            float topOffset = (float)(glyphs.Skip(group.Start).Take(group.End - group.Start + 1)
+                .Min(g => g.TopOffset) * scale);
+            float baseline = glyphs[group.Start].LocalBaseline;
+            var unit = new LayoutUnit(
+                ImageUtils.Resize(tokenImage, Math.Max(1, (int)Math.Round(tokenImage.GetLength(1) * scale)),
+                    Math.Max(1, (int)Math.Round(tokenImage.GetLength(0) * scale)), cubic: scale >= 1),
+                gapBefore, sourceLine, (unionX1, unionY1, unionX2, unionY2),
+                baseline - unionY2, sourceRowHeight, baseline, topOffset,
+                group.Kind, group.End - group.Start + 1);
+            output.Add(new BuiltToken(unit, group.Start, group.End, group.Gap, group.Reason));
+        }
+        return output;
+    }
+
     private static (List<byte[,]> Pages, List<Placement> Placements) paginate_units(
         IReadOnlyList<object> units, int outputWidth, int outputHeight, int margin,
         int rowAdvance, int rowContentHeight, int paragraphGap)
@@ -390,7 +588,8 @@ public static class ReflowPage
             placements.Add(new Placement
             {
                 Unit = placements.Count, Page = pageIndex, X = x, Y = glyphY,
-                Width = gw, Height = gh, GapBefore = gap
+                Width = gw, Height = gh, GapBefore = gap,
+                TokenKind = item.TokenKind, GlyphCount = item.GlyphCount
             });
             x += gw;
             hasContentOnRow = true;
@@ -442,6 +641,7 @@ public static class ReflowPage
         var unitDebug = new List<object>();
         var lineUnitCounts = new List<int>();
         var allSegmentBoxes = new List<(int X1, int Y1, int X2, int Y2)>();
+        var allTokenBoxes = new List<(int X1, int Y1, int X2, int Y2)>();
         var sourceGaps = new List<int>();
         for (int i = 0; i < lines.Count - 1; i++)
             sourceGaps.Add(Math.Max(0, lines[i + 1].Y1 - lines[i].Y2 - 1));
@@ -508,14 +708,13 @@ public static class ReflowPage
                 // horizontal strokes are excluded by the height filter above.
                 seamShift = previousTailSeam.OffsetFromRowTop - currentHeadSeam.OffsetFromRowTop;
             }
-            // Expand threshold-derived ink boxes before cropping grayscale. This
-            // retains faint antialiased edge pixels that are outside the dark mask.
+            // Expand grayscale crops for antialias preservation, but keep all gap
+            // measurements based on the unpadded ink boxes. Padding is only a raster
+            // safety border and must never consume a semantic word separator.
             const int glyphPadding = 2;
             var paddedBoxes = boxes.Select(b => ImageUtils.ExpandBox(
                 b, gray.GetLength(1), gray.GetLength(0), glyphPadding)).ToList();
-            // Neighboring crops must never overlap: otherwise a neighboring glyph's
-            // antialias pixels could be copied twice. Split the inter-glyph whitespace
-            // at its midpoint when the safety borders meet.
+            // Prevent duplicated pixels when safety borders overlap.
             for (int bi = 1; bi < paddedBoxes.Count; bi++)
             {
                 var left = paddedBoxes[bi - 1];
@@ -527,55 +726,55 @@ public static class ReflowPage
                     paddedBoxes[bi] = (split + 1, right.Y1, right.X2, right.Y2);
                 }
             }
-            var rawGaps = new List<int>();
-            for (int j = 1; j < paddedBoxes.Count; j++)
-                rawGaps.Add(Math.Max(0, paddedBoxes[j].X1 - paddedBoxes[j - 1].X2 - 1));
-            var positiveGaps = rawGaps.Where(g => g > 0).Select(g => (double)g).ToArray();
-            double typicalGap = positiveGaps.Length > 0 ? Median(positiveGaps) : 0;
-            double gapLimit = positiveGaps.Length > 0 ? Math.Max(typicalGap * 1.8, Percentile(positiveGaps, 75)) : 0;
 
+            var glyphCrops = new List<GlyphCrop>(boxes.Count);
+            double medianGlyphHeight = Median(boxes.Select(b => (double)(b.Y2 - b.Y1 + 1)));
             for (int bi = 0; bi < boxes.Count; bi++)
             {
                 var inkBox = boxes[bi];
                 var cropBox = paddedBoxes[bi];
-                int sourceWordGap = bi == 0
-                    ? (lineJoinGap > 0 ? (int)Math.Round(lineJoinGap / Math.Max(scale, 1e-6)) : 0)
-                    : Math.Max(0, cropBox.X1 - paddedBoxes[bi - 1].X2 - 1);
-                int scaledGap = bi == 0 ? lineJoinGap : (int)Math.Round(sourceWordGap * scale);
-                var crop = ImageUtils.ResizeCrop(gray, cropBox, scale);
-                float localBaseline = localBaselines[bi];
-                // Keep the glyph's actual vertical location within its source row.
-                // Apply the seam correction to the whole next line, then convert to
-                // output pixels now (the page-wide scale is not available in paginate).
+                var crop = ImageUtils.Crop(gray, cropBox.X1, cropBox.Y1, cropBox.X2, cropBox.Y2);
+                TextRunKind kind = TextRunKind.Unknown;
+                // The run list contains ranges, not a per-glyph array. Resolve the
+                // local type from the matching run; punctuation remains attachable.
+                foreach (var run in textLayout.Runs)
+                    if (bi >= run.StartGlyphIndex && bi <= run.EndGlyphIndex)
+                    { kind = run.Kind; break; }
                 float sourceTopOffset = cropBox.Y1 - line.Y1 + seamShift;
-                float scaledTopOffset = (float)(sourceTopOffset * scale);
-                // Retain the old value in the report for diagnostics/backward compatibility.
-                float bottomOffset = localBaseline - cropBox.Y2;
-                units.Add(new LayoutUnit(crop, scaledGap, li, cropBox,
-                    bottomOffset, line.Height, localBaseline, scaledTopOffset));
+                glyphCrops.Add(new GlyphCrop
+                {
+                    Image = crop,
+                    InkBox = inkBox,
+                    CropBox = cropBox,
+                    LocalBaseline = localBaselines[bi],
+                    TopOffset = sourceTopOffset,
+                    Kind = kind
+                });
+            }
+
+            var builtTokens = BuildWordTokens(glyphCrops, textLayout, li, line.Height,
+                scale, lineJoinGap, medianGlyphHeight);
+            foreach (var built in builtTokens)
+            {
+                units.Add(built.Unit);
+                if (built.Unit.SourceBox is { } tokenBox) allTokenBoxes.Add(tokenBox);
                 unitDebug.Add(new
                 {
                     source_line = li,
-                    source_ink_box = new[] { inkBox.X1, inkBox.Y1, inkBox.X2, inkBox.Y2 },
-                    source_crop_box = new[] { cropBox.X1, cropBox.Y1, cropBox.X2, cropBox.Y2 },
-                    source_local_baseline = localBaseline,
-                    source_baseline_offset_from_row_top = localBaseline - line.Y1,
-                    source_top_offset_from_row_top = cropBox.Y1 - line.Y1,
-                    seam_shift_source_pixels = seamShift,
-                    previous_tail_seam_baseline_offset = previousTailSeam?.OffsetFromRowTop,
-                    current_head_seam_baseline_offset = currentHeadSeam?.OffsetFromRowTop,
-                    current_head_seam_glyph_indices = currentHeadSeam?.SelectedGlyphIndices,
-                    current_head_seam_glyph_baseline_offsets = currentHeadSeam?.SelectedBaselineOffsets,
-                    scaled_top_offset = scaledTopOffset,
-                    bottom_offset_legacy = bottomOffset,
-                    source_gap_before = sourceWordGap,
-                    gap_class = bi == 0 && lineJoinGap > 0 ? "cross_line_word_space" :
-                        (bi > 0 && textLayout.Gaps.Count >= bi ? textLayout.Gaps[bi - 1].Kind.ToString() : "line_start"),
+                    token_kind = built.Unit.TokenKind,
+                    glyph_count = built.Unit.GlyphCount,
+                    first_glyph_index = built.FirstGlyph,
+                    last_glyph_index = built.LastGlyph,
+                    source_union_box = built.Unit.SourceBox is { } ub
+                        ? new[] { ub.X1, ub.Y1, ub.X2, ub.Y2 } : null,
+                    source_gap_before = built.SourceGap,
+                    gap_class = built.Reason,
                     line_layout_type = textLayout.Type.ToString(),
                     line_latin_score = textLayout.LatinScore,
                     line_cjk_score = textLayout.CjkScore,
                     line_join_gap_scaled = lineJoinGap,
-                    scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) }
+                    scaled_size = new[] { built.Unit.Width, built.Unit.Height },
+                    token_text = (string?)null // no OCR: geometry never fabricates Unicode text
                 });
             }
 
@@ -613,6 +812,8 @@ public static class ReflowPage
         }
         ImageUtils.SaveSegmentOverlay(gray, allSegmentBoxes,
             Path.Combine(outputDir, "04_segmented_units.png"));
+        ImageUtils.SaveSegmentOverlay(gray, allTokenBoxes,
+            Path.Combine(outputDir, "04_word_tokens.png"));
         if (!units.Any(u => u is LayoutUnit)) throw new InvalidOperationException("Rows were detected but no glyph units could be segmented.");
         int outputLineGap = Math.Max(2, rowAdvance - (int)Math.Round(medianHeight * scale));
         var (pages, placements) = paginate_units(units, outputWidth, outputHeight, margin,
@@ -628,13 +829,16 @@ public static class ReflowPage
         {
             Input = inputPath, InputSize = [gray.GetLength(1), gray.GetLength(0)], Output = pagePaths[0], OutputPages = pagePaths,
             OutputSize = [outputWidth, outputHeight], DetectedLineCount = lines.Count,
-            SegmentedUnitCount = units.Count(u => u is LayoutUnit), ParagraphBreakCount = units.Count(u => u is ParagraphBreak),
+            SegmentedUnitCount = units.Count(u => u is LayoutUnit),
+            SourceGlyphCount = lineUnitCounts.Sum(),
+            WordTokenCount = units.OfType<LayoutUnit>().Count(u => u.TokenKind == "latin_word"),
+            ParagraphBreakCount = units.Count(u => u is ParagraphBreak),
             UnitsPerSourceLine = lineUnitCounts, SourceLineBoxes = lines, MedianSourceLineHeight = medianHeight,
             EffectiveScale = scale, TargetXHeight = targetXHeight, OutputLineGap = outputLineGap,
             PageCount = pages.Count, Placements = placements, Units = unitDebug, MultilineAnalysis = multilineResult,
             TextLayoutAnalyses = textLayoutAnalyses,
-            Method = "horizontal-projection glyph bands; geometry-only CJK/Latin layout scoring; x-height-normalized gap analysis; CJK rows join without synthetic word space; Latin continuation rows receive an estimated word gap; padded grayscale crops; preserve source glyph-top offsets; character-group seam baseline matching (last/first up to five full-height glyphs; punctuation and thin strokes excluded); cubic enlargement; indentation/short-line paragraph flushing; no OCR",
-            FidelityNote = "Added geometry-only layout classification as a supplemental heuristic; upstream k2pdfopt does not classify CJK/Latin and instead detects word gaps relative to TEXTROW.lcheight. This implementation estimates CJK/Latin/Mixed from glyph-box geometry and inserts a conservative line-join space only for likely Latin continuation rows. It is not OCR and can misclassify short or mixed lines. Upstream exact textwords_add_word_gaps logic, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
+            Method = "horizontal-projection glyph bands; local geometry-only script runs; word-token construction from unpadded ink gaps; Latin words are atomic wrapping units; CJK glyphs remain independently wrappable; punctuation attaches to preceding token; padded grayscale crops; preserve source glyph-top offsets; character-group seam baseline matching (last/first up to five full-height glyphs; punctuation and thin strokes excluded); cubic enlargement; indentation/short-line paragraph flushing; no OCR",
+            FidelityNote = "Added geometry-only layout classification as a supplemental heuristic; upstream k2pdfopt does not classify CJK/Latin and instead detects word gaps relative to TEXTROW.lcheight. This implementation estimates local CJK/Latin/Punctuation runs from glyph-box geometry, constructs atomic Latin word tokens using unpadded ink-box gaps, and preserves word boundaries during wrapping. It is not OCR and can misclassify short or mixed lines. Upstream exact textwords_add_word_gaps logic, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
         };
         File.WriteAllText(Path.Combine(outputDir, "05_reflow_report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         return report;
