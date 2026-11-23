@@ -1,4 +1,5 @@
 using K2PdfOpt.Layout;
+using SkiaSharp;
 using System.Reflection;
 
 namespace K2PdfOpt.Tests;
@@ -21,9 +22,15 @@ public class Test_K2PdfOpt_NET
     {
 
         var renderedPage = SkiaSharp.SKBitmap.Decode(currentTestPage);
+        var c = new SKBitmap(renderedPage.Width, renderedPage.Height);
+        var canvas = new SKCanvas(c);
+        canvas.Clear(SKColors.White);
+        canvas.DrawBitmap(renderedPage,0,0);
+        canvas.Flush();
+        canvas.Dispose();
 
         ReflowReport report = ReflowPage.Run(
-            renderedPage,
+            c,
             outputDir: Path.Combine("reflow_output", Path.GetFileNameWithoutExtension(currentTestPage)),
             outputWidth: 1200,
             outputHeight: 1600,

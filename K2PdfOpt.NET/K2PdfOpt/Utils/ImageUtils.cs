@@ -6,28 +6,49 @@ public static class ImageUtils
 {
     public static byte[,] LoadGray(string path)
     {
-        using var bitmap = SKBitmap.Decode(path) ?? throw new InvalidDataException($"Cannot decode image: {path}");
+        using var bitmap = SKBitmap.Decode(path)
+            ?? throw new InvalidDataException($"Cannot decode image: {path}");
+
+        return ToGray(bitmap);
+    }
+
+    /// <summary>
+    /// Converts an image to grayscale after compositing transparency onto white.
+    ///
+    /// Some scanned-page PNGs are stored as black RGB pixels with the glyph
+    /// coverage encoded in the alpha channel (transparent background, partially
+    /// transparent antialiased black text). Reading only R/G/B turns such an
+    /// image into an all-black page. White compositing recovers the visible page:
+    /// gray = (black * alpha) + (white * (1-alpha)).
+    /// </summary>
+    public static byte[,] ToGray(SKBitmap bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+
         var result = new byte[bitmap.Height, bitmap.Width];
+
         for (var y = 0; y < bitmap.Height; y++)
         for (var x = 0; x < bitmap.Width; x++)
         {
             var c = bitmap.GetPixel(x, y);
-            result[y, x] = (byte)Math.Clamp((int)Math.Round(.299 * c.Red + .587 * c.Green + .114 * c.Blue), 0, 255);
+            int a = c.Alpha;
+
+            // Composite each channel against white. This also leaves ordinary
+            // opaque RGB/RGBA images unchanged.
+            int r = CompositeOnWhite(c.Red, a);
+            int g = CompositeOnWhite(c.Green, a);
+            int b = CompositeOnWhite(c.Blue, a);
+
+            result[y, x] = (byte)Math.Clamp(
+                (int)Math.Round(.299 * r + .587 * g + .114 * b),
+                0, 255);
         }
+
         return result;
     }
 
-    public static byte[,] ToGray(SKBitmap bitmap)
-    {
-        var result = new byte[bitmap.Height, bitmap.Width];
-        for (var y = 0; y < bitmap.Height; y++)
-        for (var x = 0; x < bitmap.Width; x++)
-        {
-            var c = bitmap.GetPixel(x, y);
-            result[y, x] = (byte)Math.Clamp((int)Math.Round(.299 * c.Red + .587 * c.Green + .114 * c.Blue), 0, 255);
-        }
-        return result;
-    }
+    private static int CompositeOnWhite(byte channel, int alpha)
+        => (channel * alpha + 255 * (255 - alpha) + 127) / 255;
 
     public static SKBitmap ToBitmap(byte[,] gray)
     {

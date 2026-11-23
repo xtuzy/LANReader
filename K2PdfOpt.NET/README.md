@@ -127,3 +127,12 @@ The glyph segmenter is still projection-based. The padding and bottom-anchor cha
 ## Character-group seam alignment
 
 Continuation-row alignment uses up to five full-height glyphs at the previous row's end and up to five at the next row's start. Short glyphs (punctuation, 一 and em-dashes) are excluded using relative glyph height. The median of per-glyph local baseline estimates is used on each side; their difference is applied as the seam translation. Paragraph boundaries reset the seam reference. The report includes selected glyph indices, baseline offsets and seam shift. If a side has no reliable full-height glyphs, matching is skipped rather than trusting punctuation or a horizontal stroke.
+
+
+## Transparent scanned PNG input
+
+Image loading composites RGBA images onto a white page before grayscale conversion.
+This is important for PNGs where RGB is black everywhere and the alpha channel stores
+the actual ink coverage (transparent paper, partially transparent antialiased glyphs).
+Without this step, an RGB-only grayscale conversion incorrectly interprets the whole
+page as black and row detection reports no useful text rows.
