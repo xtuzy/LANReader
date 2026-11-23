@@ -1,4 +1,5 @@
 using K2PdfOpt.Layout;
+using System.Reflection;
 
 namespace K2PdfOpt.Tests;
 
@@ -15,18 +16,15 @@ public class Test_K2PdfOpt_NET
     }
 
     [TestMethod]
-    public void TestMethod1()
+    [DynamicData(nameof(GetTestFiles), DynamicDataSourceType.Method)]
+    public void ValidateImage(string currentTestPage)
     {
-        var currentTestFiles = GetTestFiles();
 
-        var renderedPage = SkiaSharp.SKBitmap.Decode(currentTestFiles[0]);
-
-        var width = 1200; var height = 1600; var margin = 64; var xheight = 30; var threshold = 180; var dpi = 200;
-        var analyzeRows = false;
+        var renderedPage = SkiaSharp.SKBitmap.Decode(currentTestPage);
 
         ReflowReport report = ReflowPage.Run(
             renderedPage,
-            outputDir: "reflow_output",
+            outputDir: Path.Combine("reflow_output", Path.GetFileNameWithoutExtension(currentTestPage)),
             outputWidth: 1200,
             outputHeight: 1600,
             margin: 64,

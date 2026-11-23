@@ -14,6 +14,8 @@ public sealed class LayoutUnit
     public (int X1, int Y1, int X2, int Y2)? SourceBox { get; set; }
     /// <summary>Signed distance from the crop bottom to the locally estimated baseline at this glyph's X position.</summary>
     public float BottomOffset { get; set; }
+    /// <summary>Scaled source glyph-top offset from its source row top, including seam alignment.</summary>
+    public float TopOffset { get; set; }
     /// <summary>Estimated source baseline Y at this glyph's horizontal center (page coordinates).</summary>
     public float SourceLocalBaseline { get; set; }
     public int SourceRowHeight { get; set; }
@@ -21,9 +23,10 @@ public sealed class LayoutUnit
     public int Height => Image.GetLength(0);
     public LayoutUnit(byte[,] image, int gapBefore = 0, int sourceLine = -1,
         (int X1, int Y1, int X2, int Y2)? sourceBox = null,
-        float bottomOffset = 0, int sourceRowHeight = 0, float sourceLocalBaseline = 0)
-        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight, SourceLocalBaseline) =
-           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight, sourceLocalBaseline);
+        float bottomOffset = 0, int sourceRowHeight = 0, float sourceLocalBaseline = 0,
+        float topOffset = 0)
+        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight, SourceLocalBaseline, TopOffset) =
+           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight, sourceLocalBaseline, topOffset);
 }
 
 public sealed class ParagraphBreak
@@ -269,6 +272,34 @@ public static class ReflowPage
         return result;
     }
 
+    /// <summary>Robust local seam estimate from several full-height glyphs at one row edge.</summary>
+    private sealed record SeamBaselineEstimate(float OffsetFromRowTop, int[] SelectedGlyphIndices, float[] SelectedBaselineOffsets, int TypicalGlyphHeight);
+
+    private static SeamBaselineEstimate? estimate_seam_baseline(
+        IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes,
+        IReadOnlyList<float> localBaselines, DetectedLine line, bool fromEnd, int maxGlyphs = 5)
+    {
+        if (boxes.Count == 0 || boxes.Count != localBaselines.Count) return null;
+        var heights = boxes.Select(b => b.Y2 - b.Y1 + 1).Where(h => h >= 2).Order().ToArray();
+        if (heights.Length == 0) return null;
+        int typicalHeight = heights[heights.Length / 2];
+        // Short punctuation, 一 and em-dashes are not reliable baseline anchors.
+        int minHeight = Math.Max(3, (int)Math.Ceiling(typicalHeight * 0.62));
+        int maxHeight = Math.Max(minHeight, (int)Math.Ceiling(typicalHeight * 1.45));
+        var candidates = Enumerable.Range(0, boxes.Count).Where(i =>
+        {
+            var b = boxes[i]; int h = b.Y2 - b.Y1 + 1; int w = b.X2 - b.X1 + 1;
+            return h >= minHeight && h <= maxHeight && w <= Math.Max(typicalHeight * 1.55, 8);
+        }).ToList();
+        if (fromEnd) candidates.Reverse();
+        var selected = candidates.Take(maxGlyphs).ToArray();
+        if (selected.Length == 0) return null;
+        var offsets = selected.Select(i => localBaselines[i] - line.Y1).Order().ToArray();
+        float median = offsets.Length % 2 == 1 ? offsets[offsets.Length / 2] :
+            (offsets[offsets.Length / 2 - 1] + offsets[offsets.Length / 2]) * 0.5f;
+        return new SeamBaselineEstimate(median, selected, selected.Select(i => localBaselines[i] - line.Y1).ToArray(), typicalHeight);
+    }
+
     private static (List<byte[,]> Pages, List<Placement> Placements) paginate_units(
         IReadOnlyList<object> units, int outputWidth, int outputHeight, int margin,
         int rowAdvance, int rowContentHeight, int paragraphGap)
@@ -320,11 +351,14 @@ public static class ReflowPage
             var item = (LayoutUnit)entry;
             byte[,] glyph = item.Image;
             int gw = glyph.GetLength(1), gh = glyph.GetLength(0);
-            double scale = 1.0;
+            // TopOffset was already multiplied by the page-wide reflow scale when
+            // the unit was created. This local factor is only an emergency shrink
+            // when a single glyph is wider than the output content area.
+            double glyphScale = 1.0;
             if (gw > contentWidth)
             {
-                scale = (double)contentWidth / gw;
-                glyph = ImageUtils.Resize(glyph, contentWidth, Math.Max(1, (int)Math.Round(gh * scale)), false);
+                glyphScale = (double)contentWidth / gw;
+                glyph = ImageUtils.Resize(glyph, contentWidth, Math.Max(1, (int)Math.Round(gh * glyphScale)), false);
                 gw = glyph.GetLength(1); gh = glyph.GetLength(0);
             }
             int gap = Math.Max(0, item.GapBefore);
@@ -339,18 +373,16 @@ public static class ReflowPage
                 x = margin;
             }
 
-            // Anchor each glyph to the output row baseline using its own locally
-            // estimated source baseline offset. Signed offsets preserve punctuation
-            // below the baseline and short horizontal glyphs above it.
-            int bottomOffset = (int)Math.Round(item.BottomOffset * scale);
-            int rowBottom = rowTop + rowContentHeight - 1;
-            int glyphY = rowBottom - bottomOffset - (gh - 1);
+            // Position by the original glyph top within its source row. This is
+            // deliberately not the glyph crop's bottom: short horizontal glyphs
+            // such as 一 and em-dashes must retain their actual vertical location.
+            // TopOffset is already page-scaled; only apply an emergency glyph shrink.
+            int glyphY = rowTop + (int)Math.Round(item.TopOffset * glyphScale);
             if (glyphY < 0) glyphY = 0;
             if (glyphY + gh > outputHeight - margin)
             {
                 NewPage();
-                rowBottom = rowTop + rowContentHeight - 1;
-                glyphY = rowBottom - bottomOffset - (gh - 1);
+                glyphY = rowTop + (int)Math.Round(item.TopOffset * glyphScale);
             }
             x += gap;
             ImageUtils.Paste(page, glyph, x, glyphY);
@@ -425,6 +457,10 @@ public static class ReflowPage
             ? Median(multilineResult.Lines.Where(m => !m.Centered).Select(m => (double)m.Left))
             : lines.Min(l => l.X1);
 
+        // Seam reference from several full-height glyphs at the previous row END.
+        // The literal final glyph is not trusted because it may be punctuation or 一.
+        SeamBaselineEstimate? previousTailSeam = null;
+
         for (int li = 0; li < lines.Count; li++)
         {
             var line = lines[li];
@@ -435,6 +471,7 @@ public static class ReflowPage
                 (li > 0 && (largeGap || (metrics?.Indented ?? false) || (metrics?.Centered ?? false)));
             if (startsParagraph)
             {
+                previousTailSeam = null;
                 int indent = metrics?.Indented == true
                     ? (int)Math.Round(Math.Max(0, metrics.Left - bodyLeft) * scale) : 0;
                 units.Add(new ParagraphBreak { ExtraGap = li == 0 ? 0 : paragraphGap, Indent = indent,
@@ -451,6 +488,16 @@ public static class ReflowPage
             // scanned-page tilt/curl and prevents thin 一 strokes or punctuation
             // from defining the baseline for the whole row.
             var localBaselines = estimate_local_baselines(boxes, line);
+            float seamShift = 0f;
+            var currentHeadSeam = estimate_seam_baseline(boxes, localBaselines, line, fromEnd: false, maxGlyphs: 5);
+            if (!startsParagraph && previousTailSeam is not null && currentHeadSeam is not null)
+            {
+                // Match a group of full-height characters at the previous row END
+                // against a group at the current row START. This is character-local,
+                // not a comparison of whole-row baselines. Short punctuation and
+                // horizontal strokes are excluded by the height filter above.
+                seamShift = previousTailSeam.OffsetFromRowTop - currentHeadSeam.OffsetFromRowTop;
+            }
             // Expand threshold-derived ink boxes before cropping grayscale. This
             // retains faint antialiased edge pixels that are outside the dark mask.
             const int glyphPadding = 2;
@@ -485,23 +532,43 @@ public static class ReflowPage
                 int scaledGap = (int)Math.Round(sourceWordGap * scale);
                 var crop = ImageUtils.ResizeCrop(gray, cropBox, scale);
                 float localBaseline = localBaselines[bi];
-                // Signed offset is essential: a comma below the baseline has a
-                // negative offset; 一 above the baseline has a positive offset.
+                // Keep the glyph's actual vertical location within its source row.
+                // Apply the seam correction to the whole next line, then convert to
+                // output pixels now (the page-wide scale is not available in paginate).
+                float sourceTopOffset = cropBox.Y1 - line.Y1 + seamShift;
+                float scaledTopOffset = (float)(sourceTopOffset * scale);
+                // Retain the old value in the report for diagnostics/backward compatibility.
                 float bottomOffset = localBaseline - cropBox.Y2;
                 units.Add(new LayoutUnit(crop, scaledGap, li, cropBox,
-                    bottomOffset, line.Height, localBaseline));
+                    bottomOffset, line.Height, localBaseline, scaledTopOffset));
                 unitDebug.Add(new
                 {
                     source_line = li,
                     source_ink_box = new[] { inkBox.X1, inkBox.Y1, inkBox.X2, inkBox.Y2 },
                     source_crop_box = new[] { cropBox.X1, cropBox.Y1, cropBox.X2, cropBox.Y2 },
                     source_local_baseline = localBaseline,
-                    bottom_offset = bottomOffset,
+                    source_baseline_offset_from_row_top = localBaseline - line.Y1,
+                    source_top_offset_from_row_top = cropBox.Y1 - line.Y1,
+                    seam_shift_source_pixels = seamShift,
+                    previous_tail_seam_baseline_offset = previousTailSeam?.OffsetFromRowTop,
+                    current_head_seam_baseline_offset = currentHeadSeam?.OffsetFromRowTop,
+                    current_head_seam_glyph_indices = currentHeadSeam?.SelectedGlyphIndices,
+                    current_head_seam_glyph_baseline_offsets = currentHeadSeam?.SelectedBaselineOffsets,
+                    scaled_top_offset = scaledTopOffset,
+                    bottom_offset_legacy = bottomOffset,
                     source_gap_before = sourceWordGap,
                     gap_class = sourceWordGap > gapLimit ? "wide" : "normal",
                     scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) }
                 });
             }
+
+            // Save a robust baseline reference from the last several full-height
+            // glyphs of this row for matching against the next row's first group.
+            var currentTailSeam = estimate_seam_baseline(boxes, localBaselines, line, fromEnd: true, maxGlyphs: 5);
+            previousTailSeam = currentTailSeam is null ? null : currentTailSeam with
+            {
+                OffsetFromRowTop = currentTailSeam.OffsetFromRowTop + seamShift
+            };
 
             // A short final line ends the paragraph. Centered headings are isolated
             // both before and after so they cannot flow into body text.
@@ -518,6 +585,9 @@ public static class ReflowPage
             {
                 units.Add(new ParagraphBreak { ExtraGap = paragraphGap, Indent = 0,
                     Reason = metrics?.Centered == true ? "centered_line_end" : "short_line_end" });
+                // The next source line starts a new paragraph, so it must not inherit
+                // the previous paragraph's seam baseline correction.
+                previousTailSeam = null;
             }
         }
         ImageUtils.SaveSegmentOverlay(gray, allSegmentBoxes,
@@ -541,8 +611,8 @@ public static class ReflowPage
             UnitsPerSourceLine = lineUnitCounts, SourceLineBoxes = lines, MedianSourceLineHeight = medianHeight,
             EffectiveScale = scale, TargetXHeight = targetXHeight, OutputLineGap = outputLineGap,
             PageCount = pages.Count, Placements = placements, Units = unitDebug, MultilineAnalysis = multilineResult,
-            Method = "horizontal-projection glyph bands; padded grayscale crops; per-glyph local baseline estimation with weighted neighborhood fit; seam-normalized baseline placement; cubic enlargement; indentation/short-line paragraph flushing; no OCR",
-            FidelityNote = "Locally-baseline-normalized Chinese-oriented image reflow; adjacent source rows share an output baseline while local scan tilt/curl and punctuation offsets are preserved; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
+            Method = "horizontal-projection glyph bands; padded grayscale crops; preserve source glyph-top offsets; character-group seam baseline matching (last/first up to five full-height glyphs; punctuation and thin strokes excluded); cubic enlargement; indentation/short-line paragraph flushing; no OCR",
+            FidelityNote = "Chinese-oriented image reflow preserves each glyph's original vertical position within its source row and shifts continuation rows by matching median local baselines from up to five full-height glyphs at the previous row end and next row start, excluding short punctuation and horizontal strokes; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
         };
         File.WriteAllText(Path.Combine(outputDir, "05_reflow_report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         return report;

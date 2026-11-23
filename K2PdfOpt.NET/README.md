@@ -118,7 +118,12 @@ The segmentation remains projection-based and image-only. It does not recognize 
 
 - Glyph crops now include a 2-source-pixel grayscale safety border around the threshold-derived ink box. This preserves faint antialiased edge pixels.
 - `ImageUtils.Resize(..., cubic: true)` now performs Catmull-Rom cubic reconstruction; the previous implementation ignored the `cubic` flag and always used linear sampling.
-- Reflow uses a fixed output row content height derived from the median source row height. Each crop is positioned by its signed offset from the source row bottom (`BottomOffset`), not by a guessed glyph baseline. This keeps punctuation and ideographs at their original vertical positions relative to the row bottom.
+- Reflow preserves each crop’s top position relative to its source row top (`TopOffset`), rather than aligning each crop by its own bottom edge. For continuation rows, the first glyph baseline is matched to the previous source row’s final glyph baseline; paragraph starts reset this seam alignment. This preserves short horizontal marks such as `一` and em-dashes at their actual vertical positions.
 - The output row advance remains based on the measured median source baseline pitch / row pitch.
 
 The glyph segmenter is still projection-based. The padding and bottom-anchor changes improve raster preservation and vertical placement but do not make the segmenter a semantic Chinese OCR engine.
+
+
+## Character-group seam alignment
+
+Continuation-row alignment uses up to five full-height glyphs at the previous row's end and up to five at the next row's start. Short glyphs (punctuation, 一 and em-dashes) are excluded using relative glyph height. The median of per-glyph local baseline estimates is used on each side; their difference is applied as the seam translation. Paragraph boundaries reset the seam reference. The report includes selected glyph indices, baseline offsets and seam shift. If a side has no reliable full-height glyphs, matching is skipped rather than trusting punctuation or a horizontal stroke.
