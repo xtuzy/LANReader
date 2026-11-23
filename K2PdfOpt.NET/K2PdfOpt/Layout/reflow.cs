@@ -12,16 +12,18 @@ public sealed class LayoutUnit
     public int GapBefore { get; set; }
     public int SourceLine { get; set; }
     public (int X1, int Y1, int X2, int Y2)? SourceBox { get; set; }
-    /// <summary>Signed distance from the cropped image bottom to the source row bottom.</summary>
+    /// <summary>Signed distance from the crop bottom to the locally estimated baseline at this glyph's X position.</summary>
     public float BottomOffset { get; set; }
+    /// <summary>Estimated source baseline Y at this glyph's horizontal center (page coordinates).</summary>
+    public float SourceLocalBaseline { get; set; }
     public int SourceRowHeight { get; set; }
     public int Width => Image.GetLength(1);
     public int Height => Image.GetLength(0);
     public LayoutUnit(byte[,] image, int gapBefore = 0, int sourceLine = -1,
         (int X1, int Y1, int X2, int Y2)? sourceBox = null,
-        float bottomOffset = 0, int sourceRowHeight = 0)
-        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight) =
-           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight);
+        float bottomOffset = 0, int sourceRowHeight = 0, float sourceLocalBaseline = 0)
+        => (Image, GapBefore, SourceLine, SourceBox, BottomOffset, SourceRowHeight, SourceLocalBaseline) =
+           (image, gapBefore, sourceLine, sourceBox, bottomOffset, sourceRowHeight, sourceLocalBaseline);
 }
 
 public sealed class ParagraphBreak
@@ -188,6 +190,85 @@ public static class ReflowPage
         return boxes;
     }
 
+    /// <summary>
+    /// Estimates the local baseline along a scanned source row.
+    /// Tall glyph bodies are anchors; short horizontal marks (一), commas and dots
+    /// are deliberately excluded and inherit a baseline from nearby full glyphs.
+    /// A local weighted line fit follows gradual page curl/rotation across the row.
+    /// </summary>
+    private static float[] estimate_local_baselines(
+        IReadOnlyList<(int X1, int Y1, int X2, int Y2)> boxes, DetectedLine line)
+    {
+        var result = new float[boxes.Count];
+        if (boxes.Count == 0) return result;
+
+        var anchors = new List<(double X, double Y)>();
+        double minAnchorHeight = Math.Max(3.0, line.Height * 0.48);
+        double maxAnchorWidth = Math.Max(line.Height * 2.0, 8.0);
+
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            var b = boxes[i];
+            int width = b.X2 - b.X1 + 1;
+            int height = b.Y2 - b.Y1 + 1;
+            // Reject thin horizontal strokes and small punctuation as baseline anchors.
+            if (height >= minAnchorHeight && width <= maxAnchorWidth)
+                anchors.Add(((b.X1 + b.X2) * 0.5, b.Y2));
+        }
+
+        if (anchors.Count == 0)
+        {
+            Array.Fill(result, line.Y2);
+            return result;
+        }
+
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            double x = (boxes[i].X1 + boxes[i].X2) * 0.5;
+            var nearest = anchors
+                .OrderBy(a => Math.Abs(a.X - x))
+                .Take(Math.Min(7, anchors.Count))
+                .OrderBy(a => a.X)
+                .ToArray();
+
+            // Median-filter local anchor heights so one descender/noisy component
+            // cannot bend the estimated baseline sharply.
+            var ys = nearest.Select(a => a.Y).Order().ToArray();
+            double medianY = ys.Length % 2 == 1
+                ? ys[ys.Length / 2]
+                : (ys[ys.Length / 2 - 1] + ys[ys.Length / 2]) * 0.5;
+            double outlierLimit = Math.Max(2.0, line.Height * 0.22);
+            var filtered = nearest.Where(a => Math.Abs(a.Y - medianY) <= outlierLimit).ToArray();
+            if (filtered.Length == 0) filtered = nearest;
+
+            if (filtered.Length == 1)
+            {
+                result[i] = (float)filtered[0].Y;
+                continue;
+            }
+
+            // Weighted least-squares local line: enough to follow page tilt and
+            // gentle curl without letting distant parts of the row dominate.
+            double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+            foreach (var a in filtered)
+            {
+                double dx = a.X - x;
+                double weight = 1.0 / (1.0 + Math.Abs(dx) / Math.Max(1.0, line.Height));
+                sw += weight;
+                sx += weight * dx;
+                sy += weight * a.Y;
+                sxx += weight * dx * dx;
+                sxy += weight * dx * a.Y;
+            }
+            double denominator = sw * sxx - sx * sx;
+            double estimate = Math.Abs(denominator) < 1e-8
+                ? sy / Math.Max(sw, 1e-8)
+                : (sy * sxx - sx * sxy) / denominator;
+            result[i] = (float)Math.Clamp(estimate, line.Y1, line.Y2);
+        }
+        return result;
+    }
+
     private static (List<byte[,]> Pages, List<Placement> Placements) paginate_units(
         IReadOnlyList<object> units, int outputWidth, int outputHeight, int margin,
         int rowAdvance, int rowContentHeight, int paragraphGap)
@@ -258,8 +339,9 @@ public static class ReflowPage
                 x = margin;
             }
 
-            // Anchor every crop to a fixed-height output row's bottom edge.
-            // This preserves each glyph/punctuation mark's original vertical offset.
+            // Anchor each glyph to the output row baseline using its own locally
+            // estimated source baseline offset. Signed offsets preserve punctuation
+            // below the baseline and short horizontal glyphs above it.
             int bottomOffset = (int)Math.Round(item.BottomOffset * scale);
             int rowBottom = rowTop + rowContentHeight - 1;
             int glyphY = rowBottom - bottomOffset - (gh - 1);
@@ -365,6 +447,10 @@ public static class ReflowPage
             var boxes = segment_line_units(mask, line);
             lineUnitCounts.Add(boxes.Count);
             allSegmentBoxes.AddRange(boxes);
+            // Estimate a separate baseline for each glyph position. This follows
+            // scanned-page tilt/curl and prevents thin 一 strokes or punctuation
+            // from defining the baseline for the whole row.
+            var localBaselines = estimate_local_baselines(boxes, line);
             // Expand threshold-derived ink boxes before cropping grayscale. This
             // retains faint antialiased edge pixels that are outside the dark mask.
             const int glyphPadding = 2;
@@ -398,14 +484,19 @@ public static class ReflowPage
                 int sourceWordGap = bi == 0 ? 0 : Math.Max(0, cropBox.X1 - paddedBoxes[bi - 1].X2 - 1);
                 int scaledGap = (int)Math.Round(sourceWordGap * scale);
                 var crop = ImageUtils.ResizeCrop(gray, cropBox, scale);
-                float bottomOffset = line.Y2 - cropBox.Y2;
-                units.Add(new LayoutUnit(crop, scaledGap, li, cropBox, bottomOffset, line.Height));
+                float localBaseline = localBaselines[bi];
+                // Signed offset is essential: a comma below the baseline has a
+                // negative offset; 一 above the baseline has a positive offset.
+                float bottomOffset = localBaseline - cropBox.Y2;
+                units.Add(new LayoutUnit(crop, scaledGap, li, cropBox,
+                    bottomOffset, line.Height, localBaseline));
                 unitDebug.Add(new
                 {
                     source_line = li,
                     source_ink_box = new[] { inkBox.X1, inkBox.Y1, inkBox.X2, inkBox.Y2 },
                     source_crop_box = new[] { cropBox.X1, cropBox.Y1, cropBox.X2, cropBox.Y2 },
-                    source_row_bottom = line.Y2, bottom_offset = bottomOffset,
+                    source_local_baseline = localBaseline,
+                    bottom_offset = bottomOffset,
                     source_gap_before = sourceWordGap,
                     gap_class = sourceWordGap > gapLimit ? "wide" : "normal",
                     scaled_size = new[] { crop.GetLength(1), crop.GetLength(0) }
@@ -450,8 +541,8 @@ public static class ReflowPage
             UnitsPerSourceLine = lineUnitCounts, SourceLineBoxes = lines, MedianSourceLineHeight = medianHeight,
             EffectiveScale = scale, TargetXHeight = targetXHeight, OutputLineGap = outputLineGap,
             PageCount = pages.Count, Placements = placements, Units = unitDebug, MultilineAnalysis = multilineResult,
-            Method = "horizontal-projection glyph bands; padded grayscale crops; fixed source-row-bottom alignment; cubic enlargement; indentation/short-line paragraph flushing; no OCR",
-            FidelityNote = "Fixed-row-bottom-aligned Chinese-oriented image reflow; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
+            Method = "horizontal-projection glyph bands; padded grayscale crops; per-glyph local baseline estimation with weighted neighborhood fit; seam-normalized baseline placement; cubic enlargement; indentation/short-line paragraph flushing; no OCR",
+            FidelityNote = "Locally-baseline-normalized Chinese-oriented image reflow; adjacent source rows share an output baseline while local scan tilt/curl and punctuation offsets are preserved; still not a complete faithful port of upstream k2pdfopt. Upstream TEXTROW filters, exact word-gap heuristics, hyphenation, WRAPBMP internals, column recursion and source mapping remain approximations or unimplemented."
         };
         File.WriteAllText(Path.Combine(outputDir, "05_reflow_report.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         return report;
