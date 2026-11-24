@@ -3,10 +3,20 @@ using SkiaSharp;
 namespace K2Reflow;
 
 /// <summary>
-/// k2pdfopt 扫描版页面重排引擎主入口（纯位图输入/输出，无 GUI 与 PDF 依赖）。
+/// k2pdfopt 扫描版页面重排引擎主入口（纯位图输入/输出，支持可插拔布局检测器）。
 /// </summary>
 public sealed class K2ReflowEngine
 {
+    private readonly ILayoutDetector _layoutDetector;
+
+    /// <summary>
+    /// 使用指定布局检测器初始化引擎；默认使用零依赖的 <see cref="ProjectionLayoutDetector"/>。
+    /// </summary>
+    public K2ReflowEngine(ILayoutDetector? layoutDetector = null)
+    {
+        _layoutDetector = layoutDetector ?? new ProjectionLayoutDetector();
+    }
+
     /// <summary>
     /// 对单张扫描页面位图执行分析与重排。
     /// </summary>
@@ -20,15 +30,7 @@ public sealed class K2ReflowEngine
 
         try
         {
-            var gray = GrayBitmap.FromSKBitmap(prepared);
-            if (options.EraseVerticalLines)
-            {
-                gray.EraseVerticalLines(options.WhiteThreshold);
-            }
-
-            var regions = RegionDetector.DetectRegions(gray, options);
-            WordDetector.DetectWords(gray, regions, options);
-
+            var regions = _layoutDetector.Detect(prepared, options);
             var allTokens = regions.SelectMany(r => r.Rows).SelectMany(row => row.Words).ToList();
             var streams = new List<PageReflower.SourceTokenStream>
             {
@@ -79,14 +81,7 @@ public sealed class K2ReflowEngine
                 preparedPages.Add(prepared);
                 ownsFlags.Add(!ReferenceEquals(prepared, src));
 
-                var gray = GrayBitmap.FromSKBitmap(prepared);
-                if (options.EraseVerticalLines)
-                {
-                    gray.EraseVerticalLines(options.WhiteThreshold);
-                }
-
-                var regions = RegionDetector.DetectRegions(gray, options);
-                WordDetector.DetectWords(gray, regions, options);
+                var regions = _layoutDetector.Detect(prepared, options);
                 var tokens = regions.SelectMany(r => r.Rows).SelectMany(row => row.Words).ToList();
                 streams.Add(new PageReflower.SourceTokenStream(idx, tokens));
                 idx++;
@@ -126,7 +121,6 @@ public sealed class K2ReflowEngine
             return (source, 0.0);
         }
 
-        // 旋转方向取反以纠偏
         var rotated = GrayBitmap.RotateBitmap(source, -skew);
         return (rotated, skew);
     }

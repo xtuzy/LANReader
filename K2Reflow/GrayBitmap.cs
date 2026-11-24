@@ -5,7 +5,7 @@ namespace K2Reflow;
 /// <summary>
 /// 高性能 8-bit 灰度像素缓冲区，封装 SkiaSharp 位图读取与投影轮廓分析。
 /// </summary>
-internal sealed class GrayBitmap
+public sealed class GrayBitmap
 {
     public int Width { get; }
     public int Height { get; }

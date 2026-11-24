@@ -1,4 +1,5 @@
 using K2Reflow;
+using K2Reflow.Tesseract;
 using SkiaSharp;
 
 namespace K2Reflow.Tests;
@@ -134,6 +135,51 @@ public sealed class Test_K2Reflow
         var resultFullPath = Path.Combine(outputDir, "reflowed_page.png");
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(resultFullPath))!);
         for(var i=0; i < result.OutputPages.Count; i++)
+        {
+            var pagePath = Path.Combine(outputDir, $"reflowed_page_{i + 1}.png");
+            using var image = SKImage.FromBitmap(result.OutputPages[i]);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using var stream = File.Open(pagePath, FileMode.Create, FileAccess.Write);
+            data.SaveTo(stream);
+        }
+        {
+            using var image = SKImage.FromBitmap(result.MarkedSourceBitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            using var stream = File.Open(Path.Combine(outputDir, $"detected_lines.png"), FileMode.Create, FileAccess.Write);
+            data.SaveTo(stream);
+        }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(GetTestFiles), DynamicDataSourceType.Method)]
+    public void ValidateImage_Tesseract(string currentTestPage)
+    {
+        var renderedPage = SkiaSharp.SKBitmap.Decode(currentTestPage);
+        var bmp = new SKBitmap(renderedPage.Width, renderedPage.Height);
+        var canvas = new SKCanvas(bmp);
+        canvas.Clear(SKColors.White);
+        canvas.DrawBitmap(renderedPage, 0, 0);
+        canvas.Flush();
+        canvas.Dispose();
+
+        using var detector = new TesseractLayoutDetector("tessdata", "chi_sim+eng");
+        var engine = new K2ReflowEngine(detector);
+        var options = new ReflowOptions
+        {
+            OutputWidthPx = 500,
+            OutputHeightPx = 1600,
+            ExplicitScaleFactor = 1.0f,
+            MaxColumns = 2,
+            EraseVerticalLines = true,
+            GenerateMarkedSource = true
+        };
+
+        using var result = engine.ReflowPage(bmp, options);
+        var outputDir = Path.Combine("gimini_tess_reflow_output", Path.GetFileNameWithoutExtension(currentTestPage));
+        Directory.CreateDirectory(outputDir);
+        var resultFullPath = Path.Combine(outputDir, "reflowed_page.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(resultFullPath))!);
+        for (var i = 0; i < result.OutputPages.Count; i++)
         {
             var pagePath = Path.Combine(outputDir, $"reflowed_page_{i + 1}.png");
             using var image = SKImage.FromBitmap(result.OutputPages[i]);
