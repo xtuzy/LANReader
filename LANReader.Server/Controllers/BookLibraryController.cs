@@ -16,9 +16,29 @@ namespace LANReader.Server.Controllers
         }
 
         [HttpGet]
-        public IEnumerable<BookInformation> GetBooks()
+        public IEnumerable<BookInfo> GetBooks()
         {
-            return service.GetBooks();
+            var source = service.GetBooks();
+            var result = new List<BookInfo>();
+            foreach(var book in source)
+            {
+                var bookInfo = new BookInfo();
+                bookInfo.id = book.id;
+                bookInfo.name = book.name;
+                bookInfo.lastReadTime = book.lastReadTime;
+                bookInfo.description = service.GetComments(book.id, 1)?.comments?[0]?.comment;
+
+                result.Add(bookInfo);
+            }
+            return result;
+        }
+
+        public class BookInfo
+        {
+            public int id { get; set; }
+            public string name { get; set; }
+            public DateOnly lastReadTime { get; set; }
+            public string description { get; set; }
         }
 
         [HttpPost("add")]

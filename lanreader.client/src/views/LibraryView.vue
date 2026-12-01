@@ -4,8 +4,7 @@ import { ref, onMounted } from 'vue'
 interface BookInfo {
     id: number
     name: string
-    filePath: string
-    lastPageNumber: number
+    description: string
     lastReadTime: string
 }
 
@@ -80,7 +79,9 @@ async function addBook() {
                 <div style="font-weight:bold;">
                     {{ book.name }}
                 </div>
-
+                <div v-if="book.description" style="font-size:12px; color:#888;">
+                    注：{{ book.description }}
+                </div>
                 <div style="font-size:12px; color:#888;">
                     最后阅读：{{ book.lastReadTime }}
                 </div>
