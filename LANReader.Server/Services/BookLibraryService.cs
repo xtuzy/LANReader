@@ -145,7 +145,7 @@ namespace LANReader.Server.Services
             book.lastReadTime = DateOnly.FromDateTime(DateTime.Now);
             this.MarkNeedUpdateLibrary();
 
-            var page = document.GetPage(pageNumber - 1);// Pdfium从0开始索引页面
+            using var page = document.GetPage(pageNumber - 1);// Pdfium从0开始索引页面
 
             var pageSize = page.GetSize();
 
