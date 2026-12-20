@@ -12,4 +12,6 @@
     <Deploy />
   </Project>
   <Project Path="LANReader.Server/LANReader.Server.csproj" />
+  <Project Path="Linguamark/Linguamark.csproj" />
+  <Project Path="LinguamarkConsole/LinguamarkConsole.csproj" />
 </Solution>
