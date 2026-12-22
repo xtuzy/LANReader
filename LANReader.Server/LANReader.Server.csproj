@@ -24,6 +24,7 @@
     <ProjectReference Include="..\lanreader.client\lanreader.client.esproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
+    <ProjectReference Include="..\Linguamark\Linguamark.csproj" />
   </ItemGroup>
  <Target Name="BuildVue" BeforeTargets="Publish">
 

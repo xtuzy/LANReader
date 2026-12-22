@@ -215,5 +215,13 @@ namespace LANReader.Server.Controllers
         {
             public bool enabledDark { get; set; } = false;
         }
+
+        [HttpGet("{id:int}/page/{pageNumber:int}/text")]
+        public async Task<ActionResult<string>> GetPageText(int id, int pageNumber)
+        {
+            var text = await service.GetPageTextAsync(id, pageNumber);
+
+            return Ok(text);
+        }
     }
 }

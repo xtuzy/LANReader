@@ -100,6 +100,26 @@ function jumpPage() {
         currentPage.value = totalPages.value
 }
 
+// 显示页面文本
+const tocPageText = ref("")
+const showPageTextToc = ref(false);
+async function togglePageTextToc()
+{
+    showPageTextToc.value = !showPageTextToc.value;
+    if(showPageTextToc.value)
+    {
+        const response = await fetch(`/api/book/${bookId}/page/${currentPage.value}/text`)
+        tocPageText.value = await response.text()
+    }
+}
+
+async function textPage() {
+    if (currentPage.value > 1) {
+        currentPage.value--
+        await resetScroll()
+    }
+}
+
 // 添加页面评论
 async function addComment() {
 
@@ -265,7 +285,9 @@ async function updateDarkMode() {
                     />
                     <span>/ {{ totalPages }}</span>
 
-                    <button @click="jumpPage">⟳</button>
+                    <label>
+                        <input type="checkbox" v-model="enabledDarkMode" @change="updateDarkMode" />
+                    </label>
                 </div>
 
                 <button @click="nextPage">下一页 →</button>
@@ -294,9 +316,8 @@ async function updateDarkMode() {
             <!-- 底部工具栏（同顶部） -->
             <div class="bar bottom-bar">
                 <button @click="prevPage">← 上一页</button>
-                <label>
-                    Dark<input type="checkbox" v-model="enabledDarkMode" @change="updateDarkMode" />
-                </label>
+                <button @click="togglePageTextToc">文本</button>
+
                 <button @click="toggleCommentToc">
                     评论[{{tocCommentList.length}}]
                 </button>
@@ -343,6 +364,15 @@ async function updateDarkMode() {
                     <!-- 底部加载状态 -->
                     <div class="comment-loading" v-if="hasMoreCommentBottom" @click="loadMoreBottom">
                         加载后面的页评论...
+                    </div>
+                </div>
+            </transition>
+
+            <!-- 文本面板 -->
+            <transition name="slide-up">
+                <div v-if="showPageTextToc" class="toc-panel">
+                    <div class="toc-item">
+                        <div class="toc-comment">{{ tocPageText }}</div>
                     </div>
                 </div>
             </transition>
@@ -456,7 +486,7 @@ async function updateDarkMode() {
 .toc-comment {
     flex: 1;
     min-width: 0;               /* ← 关键！允许在 flex 中换行/收缩 */
-    white-space: normal;
+    white-space: pre-wrap;;
     word-break: break-word;
     overflow-wrap: anywhere;
     color: #888;

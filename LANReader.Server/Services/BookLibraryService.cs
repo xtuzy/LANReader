@@ -1,4 +1,6 @@
 ﻿using ApplePDF.PdfKit;
+using Linguamark.Models;
+using Linguamark.Services;
 using System.Text.Json;
 
 namespace LANReader.Server.Services
@@ -339,6 +341,49 @@ namespace LANReader.Server.Services
             }
 
             return null;
+        }
+
+        internal async Task<string> GetPageTextAsync(int bookId, int pageNumber)
+        {
+            var book = this.GetBook(bookId);
+            var document = this.GetDocument(book);
+
+            //更新书籍阅读的信息
+            book.lastPageNumber = pageNumber;
+            book.lastReadTime = DateOnly.FromDateTime(DateTime.Now);
+            this.MarkNeedUpdateLibrary();
+
+            using var page = document.GetPage(pageNumber - 1);// Pdfium从0开始索引页面
+
+            var text = page.Text;
+
+            var options = new AnalyzerOptions()
+            {
+                Level = VocabLevel.Beginner,
+            };
+            string resolvedDict = FindDefaultDictPath();
+            var dict = new GradedDictionary();
+            dict.LoadFromFile(resolvedDict);
+            FreeTranslator? translator = options.EnableOnlineFallback
+                ? new FreeTranslator(options.TranslateBaseUrl, options.TargetLang, options.UseTranslationCache)
+                : null;
+
+            var analyzer = new ArticleAnalyzer(dict, translator);
+            var result = await analyzer.AnalyzeAsync(text, options);
+            return result?.AnnotatedText;
+        }
+
+        static string FindDefaultDictPath()
+        {
+            string baseDir = AppContext.BaseDirectory;
+            string[] candidates =
+            [
+                Path.Combine(baseDir, "dicts", "graded-vocab.json"),
+        Path.Combine(baseDir, "dicts", "graded-vocab-hot.json"),
+        Path.Combine(Directory.GetCurrentDirectory(), "dicts", "graded-vocab.json"),
+        Path.Combine(Directory.GetCurrentDirectory(), "dicts", "graded-vocab-hot.json")
+            ];
+            return candidates.FirstOrDefault(File.Exists) ?? candidates[0];
         }
     }
 }
