@@ -1,8 +1,12 @@
+using Microsoft.AspNetCore.StaticFiles;
 using System.Net;
 using System.Net.Sockets;
 
 var builder = WebApplication.CreateBuilder(args);
-
+builder.Services.AddCors(options =>
+{
+    options.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+});
 // Add services to the container.
 builder.Services.AddSingleton<LANReader.Server.Services.BookLibraryService>();//后添加
 builder.Services.AddControllers();
@@ -13,6 +17,7 @@ builder.WebHost.ConfigureKestrel(options =>
     options.ListenAnyIP(5000);
 });
 var app = builder.Build();
+app.UseCors();
 app.MapGet("/api/server-ip", () =>
 {
     using var socket = new Socket(AddressFamily.InterNetwork,
@@ -25,8 +30,18 @@ app.MapGet("/api/server-ip", () =>
     return endPoint?.Address.ToString() ?? "未知";
 });
 app.UseDefaultFiles();
-app.MapStaticAssets();
-app.UseStaticFiles();
+//app.MapStaticAssets();
+var contentTypeProvider = new FileExtensionContentTypeProvider();
+contentTypeProvider.Mappings[".wasm"] = "application/wasm";
+contentTypeProvider.Mappings[".webcil"] = "application/octet-stream";
+contentTypeProvider.Mappings[".dat"] = "application/octet-stream";
+contentTypeProvider.Mappings[".blat"] = "application/octet-stream";
+contentTypeProvider.Mappings[".pdb"] = "application/octet-stream";
+
+app.UseStaticFiles(new StaticFileOptions
+{
+    ContentTypeProvider = contentTypeProvider
+});
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

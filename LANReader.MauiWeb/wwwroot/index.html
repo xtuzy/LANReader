@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>LAN Reader</title>
+    <link rel="icon" href="favicon.svg" />
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        }
+
+            html:root {
+                --maui-accent: #2563eb;
+                --maui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            }
+
+        #maui-loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            background: #ffffff;
+            color: #334155;
+            font-size: 15px;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            #maui-loading {
+                background: #0f172a;
+                color: #e2e8f0;
+            }
+        }
+    </style>
+    <script src="sha256.min.js"></script>
+    <script src="dotnet-http-polyfill.js"></script>
+</head>
+<body>
+    <div id="maui-loading">正在加载 LAN Reader...</div>
+    <pre id="maui-err" style="position:fixed;inset:0;overflow:auto;padding:12px;color:#ef4444;background:#111;font-size:12px;display:none;white-space:pre-wrap;word-break:break-all;z-index:9999;"></pre>
+    <script>
+        const showErr = (msg) => {
+            const el = document.getElementById('maui-err');
+            el.style.display = 'block';
+            el.textContent += msg + '\n';
+        };
+        window.addEventListener('error', e => showErr('ERROR: ' + (e.error?.stack || e.message || e.filename)));
+        window.addEventListener('unhandledrejection', e => showErr('PROMISE: ' + (e.reason?.stack || e.reason)));
+
+        (async () => {
+            try {
+                showErr('1. 开始加载 dotnet.js ...');
+                const { dotnet } = await import('./_framework/dotnet.js?t=' + Date.now());
+                showErr('2. dotnet.js 加载成功，正在 create() ...');
+                const { runMain } = await dotnet.create();
+                showErr('3. create() 成功，正在 runMain() ...');
+                await runMain();
+                document.getElementById('maui-loading')?.remove();
+                document.getElementById('maui-err')?.remove();
+            } catch (err) {
+                showErr('CATCH: ' + (err?.stack || err?.message || err));
+            }
+        })();
+    </script>
+</body>
+</html>

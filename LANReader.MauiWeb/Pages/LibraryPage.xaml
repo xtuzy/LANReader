@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:models="clr-namespace:LANReader.MauiWeb.Models"
+             x:Class="LANReader.MauiWeb.Pages.LibraryPage"
+             Title="书库">
+  <Grid RowDefinitions="Auto,*" Padding="12" RowSpacing="12">
+    <!-- 顶部添加书籍工具栏 -->
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <Entry x:Name="FilePathEntry"
+             Grid.Column="0"
+             Placeholder="输入文件路径..."
+             Completed="OnAddBookClicked" />
+
+      <Button x:Name="AddBookButton"
+              Grid.Column="1"
+              Text="添加书籍"
+              Clicked="OnAddBookClicked" />
+    </Grid>
+
+    <!-- 书籍列表 -->
+    <ScrollView Grid.Row="1">
+      <VerticalStackLayout x:Name="BookListLayout"
+                           Spacing="0">
+        <BindableLayout.ItemTemplate>
+          <DataTemplate x:DataType="models:BookInfo">
+            <Border StrokeThickness="0"
+                    Padding="12,12"
+                    BackgroundColor="Transparent">
+              <Border.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnBookTapped"
+                                      CommandParameter="{Binding .}" />
+              </Border.GestureRecognizers>
+              <VerticalStackLayout Spacing="4">
+                <Label Text="{Binding Name}"
+                       FontSize="16"
+                       FontAttributes="Bold" />
+                <Label Text="{Binding DescriptionDisplay}"
+                       IsVisible="{Binding HasDescription}"
+                       FontSize="12"
+                       TextColor="{StaticResource MutedText}"
+                       LineBreakMode="TailTruncation" />
+                <Label Text="{Binding LastReadTimeDisplay}"
+                       FontSize="12"
+                       TextColor="{StaticResource MutedText}" />
+                <BoxView HeightRequest="1"
+                         Margin="0,8,0,0"
+                         Color="{AppThemeBinding Light={StaticResource BorderLight}, Dark={StaticResource BorderDark}}" />
+              </VerticalStackLayout>
+            </Border>
+          </DataTemplate>
+        </BindableLayout.ItemTemplate>
+      </VerticalStackLayout>
+    </ScrollView>
+  </Grid>
+</ContentPage>

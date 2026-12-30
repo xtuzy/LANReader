@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="LANReader.MauiWeb.Pages.HomePage"
+             Title="LAN Reader">
+  <VerticalStackLayout Padding="24,48"
+                       Spacing="18"
+                       HorizontalOptions="Center"
+                       MaximumWidthRequest="720">
+    <Label Text="LAN Reader: 极简局域网内阅读器"
+           FontSize="26"
+           FontAttributes="Bold"
+           HorizontalTextAlignment="Center" />
+
+    <Label x:Name="ServerAddressLabel"
+           Text="局域网访问地址: 正在获取..."
+           FontSize="16"
+           TextColor="{StaticResource MutedText}"
+           HorizontalTextAlignment="Center" />
+
+    <Button Text="—— 点击进入书库 ——"
+            Clicked="OnEnterLibraryClicked"
+            HorizontalOptions="Center"
+            Margin="0,12,0,0"
+            Padding="24,12" />
+  </VerticalStackLayout>
+</ContentPage>

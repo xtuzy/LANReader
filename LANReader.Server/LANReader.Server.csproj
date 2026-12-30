@@ -4,9 +4,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <SpaRoot>..\lanreader.client</SpaRoot>
-    <SpaProxyLaunchCommand>npm run dev</SpaProxyLaunchCommand>
-    <SpaProxyServerUrl>http://localhost:5678</SpaProxyServerUrl>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,16 +21,8 @@
     <ProjectReference Include="..\Linguamark\Linguamark.csproj" />
   </ItemGroup>
  <Target Name="BuildVue" BeforeTargets="Publish">
-
-    <Exec WorkingDirectory="..\lanreader.client" Command="npm install" />
-
-    <Exec WorkingDirectory="..\lanreader.client" Command="npm run build" />
-
-    <RemoveDir Directories="wwwroot" Condition="Exists('wwwroot')" />
-
-    <MakeDir Directories="wwwroot" />
-
-    <Exec Command="robocopy &quot;..\lanreader.client\dist&quot; &quot;wwwroot&quot; /E" IgnoreExitCode="true" />
-
+  <RemoveDir Directories="wwwroot" Condition="Exists('wwwroot')" />
+  <MakeDir Directories="wwwroot" />
+  <Exec Command="robocopy &quot;..\LANReader.MauiWeb\bin\Release\net11.0-browser\publish\wwwroot&quot; &quot;wwwroot&quot; /E" IgnoreExitCode="true" />
   </Target>
 </Project>

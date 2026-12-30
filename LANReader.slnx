@@ -2,6 +2,7 @@
   <Folder Name="/解决方案项/">
     <File Path="README.md" />
   </Folder>
+  <Project Path="LANReader.MauiWeb/LANReader.MauiWeb.csproj" />
 
   <Project Path="LANReader.Server/LANReader.Server.csproj" />
   <Project Path="Linguamark/Linguamark.csproj" />
