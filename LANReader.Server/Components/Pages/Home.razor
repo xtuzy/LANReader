@@ -1,0 +1,27 @@
+@page "/"
+@using System.Net
+@using System.Net.Sockets
+
+<div class="home-container">
+    <h1>LAN Reader: 极简局域网内阅读器</h1>
+    <div class="home-ip">局域网访问地址: http://@_serverIp:5000</div>
+    <a class="home-enter" href="/library">—— 点击进入书库 ——</a>
+</div>
+
+@code {
+    private string _serverIp = "获取中...";
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0);
+            socket.Connect("8.8.8.8", 65530);
+            _serverIp = (socket.LocalEndPoint as IPEndPoint)?.Address.ToString() ?? "未知";
+        }
+        catch
+        {
+            _serverIp = "未知";
+        }
+    }
+}

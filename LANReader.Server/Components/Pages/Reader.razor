@@ -1,0 +1,451 @@
+@page "/reader/{BookId:int}"
+@inject BookLibraryService LibraryService
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<div class="reader-scrollpage">
+    <!-- 顶部工具栏：无标题栏，左侧 < 返回，随页面一起滚动 -->
+    <div class="reader-bar">
+        <div class="reader-left">
+            <button type="button" @onclick="GoBack">&lt;</button>
+            <button type="button" @onclick="PrevPage">上一页</button>
+        </div>
+
+        <div class="reader-center">
+            <input type="number"
+                   class="page-input"
+                   min="1"
+                   max="@Math.Max(1, _totalPages)"
+                   @bind="_currentPage"
+                   @bind:after="OnPageNumberChanged" />
+            <span>/ @_totalPages</span>
+
+            <label class="dark-label">
+                <input type="checkbox"
+                       checked="@_enabledDarkMode"
+                       @onchange="OnDarkModeChanged" />
+                <span>深色</span>
+            </label>
+        </div>
+
+        <button type="button" @onclick="NextPage">下一页</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_errorMessage))
+    {
+        <div class="panel-error">@_errorMessage</div>
+    }
+
+    <!-- PDF 页面图像 -->
+    <div class="reader-viewer">
+        @if (_ready)
+        {
+            <img src="@ImageUrl" alt="第 @_currentPage 页" />
+        }
+    </div>
+
+    <!-- 评论输入行 -->
+    <div class="comment-compose">
+        <input type="text"
+               @bind="_commentText"
+               @bind:event="oninput"
+               placeholder="输入评论..." />
+        <button type="button"
+                class="primary"
+                disabled="@_addCommentLoading"
+                @onclick="AddComment">
+            @(_addCommentLoading ? "添加中..." : "添加评论")
+        </button>
+    </div>
+
+    <!-- 底部工具栏 -->
+    <div class="reader-bar bottom-bar">
+        <button type="button" class="nav-btn" @onclick="PrevPage">上一页</button>
+        <button type="button" @onclick="ToggleTextPanel">文本</button>
+        <button type="button" @onclick="ToggleCommentPanel">评论[@_comments.Count]</button>
+        <button type="button" @onclick="ToggleOutlinePanel">目录</button>
+        <button type="button" class="nav-btn" @onclick="NextPage">下一页</button>
+    </div>
+</div>
+
+<!-- 目录面板（使用 Virtualize，支持海量目录低内存渲染，停在底部工具栏上方） -->
+@if (_showOutlinePanel)
+{
+    <div class="toc-panel">
+        <Virtualize Items="_outlines" Context="item" ItemSize="42">
+            <div class="toc-item" @onclick="() => GoToOutlinePage(item.Page)">
+                <span class="toc-title">@item.Title</span>
+                <span class="toc-page">@item.Page</span>
+            </div>
+        </Virtualize>
+    </div>
+}
+
+<!-- 评论面板（停在底部工具栏上方，不遮挡工具栏按钮） -->
+@if (_showCommentPanel)
+{
+    <div class="toc-panel">
+        @if (_hasMoreBefore)
+        {
+            <button type="button" class="comment-load-btn" @onclick="LoadMoreTop">加载更早的页评论...</button>
+        }
+
+        @foreach (var item in _comments)
+        {
+            <div class="toc-item" @onclick="() => EditComment(item)">
+                <span class="toc-comment">@item.Comment</span>
+                <span class="toc-page">@item.Page</span>
+            </div>
+        }
+
+        @if (_hasMoreAfter)
+        {
+            <button type="button" class="comment-load-btn" @onclick="LoadMoreBottom">加载后面的页评论...</button>
+        }
+    </div>
+}
+
+<!-- 页面文本面板（停在底部工具栏上方） -->
+@if (_showTextPanel)
+{
+    <div class="toc-panel">
+        <div class="toc-item">
+            <div class="toc-comment">@_pageText</div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int BookId { get; set; }
+
+    private sealed record OutlineItemView(int Page, string Title);
+    private sealed record CommentItemView(int Page, int Id, string Comment);
+
+    private int _currentPage = 1;
+    private int _totalPages;
+    private bool _ready;
+    private bool _enabledDarkMode;
+    private long _imgKey = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private string _errorMessage = string.Empty;
+
+    private string _commentText = string.Empty;
+    private int _editingCommentId;
+    private int? _editingCommentPage;
+    private bool _addCommentLoading;
+
+    private bool _showOutlinePanel;
+    private bool _outlinesLoaded;
+    private List<OutlineItemView> _outlines = [];
+
+    private bool _showCommentPanel;
+    private List<CommentItemView> _comments = [];
+    private bool _hasMoreBefore;
+    private bool _hasMoreAfter;
+
+    private bool _showTextPanel;
+    private string _pageText = string.Empty;
+
+    private string ImageUrl => $"/api/book/{BookId}/page/{_currentPage}?t={_imgKey}";
+
+    protected override void OnParametersSet()
+    {
+        try
+        {
+            _errorMessage = string.Empty;
+            var book = LibraryService.GetBook(BookId);
+            if (book == null)
+            {
+                _errorMessage = "未找到该书籍。";
+                return;
+            }
+
+            var doc = LibraryService.GetDocument(book);
+            _totalPages = Math.Max(1, doc.PageCount);
+            _currentPage = book.lastPageNumber > 0 ? Math.Min(book.lastPageNumber, _totalPages) : 1;
+            _enabledDarkMode = LibraryService.EnabledDark;
+            _outlinesLoaded = false;
+            _outlines.Clear();
+            _ready = true;
+
+            LoadComments(mode: 0, top: 0, bottom: 0);
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"加载失败：{ex.Message}";
+        }
+    }
+
+    private void GoBack() => Navigation.NavigateTo("/library");
+
+    private void ClampPage()
+    {
+        if (_currentPage < 1) _currentPage = 1;
+        if (_totalPages > 0 && _currentPage > _totalPages) _currentPage = _totalPages;
+    }
+
+    private async Task ResetScrollAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("window.scrollTo", 0, 0);
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task OnPageNumberChanged()
+    {
+        ClampPage();
+        await ResetScrollAsync();
+    }
+
+    private async Task PrevPage()
+    {
+        if (_currentPage > 1)
+        {
+            _currentPage--;
+            await ResetScrollAsync();
+        }
+    }
+
+    private async Task NextPage()
+    {
+        if (_currentPage < _totalPages)
+        {
+            _currentPage++;
+            await ResetScrollAsync();
+        }
+    }
+
+    private void OnDarkModeChanged(ChangeEventArgs e)
+    {
+        _enabledDarkMode = e.Value is bool b && b;
+        LibraryService.EnabledDark = _enabledDarkMode;
+    }
+
+    private void CloseAllPanels()
+    {
+        _showOutlinePanel = false;
+        _showCommentPanel = false;
+        _showTextPanel = false;
+    }
+
+    private void ToggleOutlinePanel()
+    {
+        var show = !_showOutlinePanel;
+        CloseAllPanels();
+        _showOutlinePanel = show;
+
+        if (!show || _outlinesLoaded)
+        {
+            return;
+        }
+
+        var result = new List<OutlineItemView>();
+        var raw = LibraryService.GetOutlines(BookId);
+        if (raw != null)
+        {
+            FlattenOutlines(raw, 0, result);
+        }
+
+        _outlines = result;
+        _outlinesLoaded = true;
+    }
+
+    private static void FlattenOutlines(List<OutlineInformation> nodes, int depth, List<OutlineItemView> target)
+    {
+        var prefix = depth > 0 ? new string('-', depth * 2) : string.Empty;
+        foreach (var node in nodes)
+        {
+            target.Add(new OutlineItemView(node.page, prefix + node.text));
+            if (node.children != null && node.children.Count > 0)
+            {
+                FlattenOutlines(node.children, depth + 1, target);
+            }
+        }
+    }
+
+    private async Task GoToOutlinePage(int page)
+    {
+        if (page <= _totalPages)
+        {
+            _currentPage = page;
+            ClampPage();
+            _showOutlinePanel = false;
+            await ResetScrollAsync();
+        }
+    }
+
+    private void ToggleCommentPanel()
+    {
+        var show = !_showCommentPanel;
+        CloseAllPanels();
+        _showCommentPanel = show;
+
+        if (!show)
+        {
+            return;
+        }
+
+        LoadComments(mode: 0, top: 0, bottom: 0);
+        UpdateCommentPaginationFlags();
+    }
+
+    private void LoadComments(int mode, int top, int bottom)
+    {
+        var bookComments = LibraryService.GetComments(BookId);
+        if (bookComments?.pageComments == null)
+        {
+            _comments = [];
+            return;
+        }
+
+        if (top == 0 && bottom == 0 && mode == 0)
+        {
+            if (bookComments.pageComments.TryGetValue(_currentPage, out var currentPageComments))
+            {
+                _comments = currentPageComments.comments
+                    .Select(c => new CommentItemView(_currentPage, c.id, c.comment))
+                    .ToList();
+            }
+            else
+            {
+                _comments = [];
+            }
+
+            return;
+        }
+
+        var sortedPages = bookComments.pageComments
+            .OrderBy(x => x.Key)
+            .Select(x => x.Value)
+            .ToList();
+
+        var selectedPages = new List<BookComment.PageComment>();
+        if (mode == -1)
+        {
+            selectedPages.AddRange(sortedPages
+                .Where(x => (top != 0 && x.page < top) || (top == 0 && x.page < _currentPage))
+                .TakeLast(3));
+            selectedPages.AddRange(sortedPages
+                .Where(x => x.page >= top && x.page <= bottom));
+        }
+        else if (mode == 1)
+        {
+            selectedPages.AddRange(sortedPages
+                .Where(x => x.page >= top && x.page <= bottom));
+            selectedPages.AddRange(sortedPages
+                .Where(x => (bottom != 0 && x.page > bottom) || (bottom == 0 && x.page > _currentPage))
+                .Take(3));
+        }
+
+        _comments = selectedPages
+            .SelectMany(p => p.comments.Select(c => new CommentItemView(p.page, c.id, c.comment)))
+            .ToList();
+    }
+
+    private void UpdateCommentPaginationFlags()
+    {
+        var pageComments = LibraryService.GetComments(BookId)?.pageComments;
+        if (pageComments == null || pageComments.Count == 0)
+        {
+            _hasMoreBefore = false;
+            _hasMoreAfter = false;
+            return;
+        }
+
+        var firstPage = _comments.Count > 0 ? _comments[0].Page : _currentPage;
+        var lastPage = _comments.Count > 0 ? _comments[^1].Page : _currentPage;
+
+        _hasMoreBefore = pageComments.Any(x => x.Key < firstPage);
+        _hasMoreAfter = pageComments.Any(x => x.Key > lastPage);
+    }
+
+    private void LoadMoreTop()
+    {
+        UpdateCommentPaginationFlags();
+        if (!_hasMoreBefore)
+        {
+            return;
+        }
+
+        var top = _comments.Count > 0 ? _comments[0].Page : 0;
+        var bottom = _comments.Count > 0 ? _comments[^1].Page : 0;
+        LoadComments(mode: -1, top: top, bottom: bottom);
+        UpdateCommentPaginationFlags();
+    }
+
+    private void LoadMoreBottom()
+    {
+        UpdateCommentPaginationFlags();
+        if (!_hasMoreAfter)
+        {
+            return;
+        }
+
+        var top = _comments.Count > 0 ? _comments[0].Page : 0;
+        var bottom = _comments.Count > 0 ? _comments[^1].Page : 0;
+        LoadComments(mode: 1, top: top, bottom: bottom);
+        UpdateCommentPaginationFlags();
+    }
+
+    private void EditComment(CommentItemView item)
+    {
+        _editingCommentId = item.Id;
+        _editingCommentPage = item.Page;
+        _commentText = item.Comment;
+        _showCommentPanel = false;
+    }
+
+    private void AddComment()
+    {
+        if (string.IsNullOrWhiteSpace(_commentText))
+        {
+            return;
+        }
+
+        _addCommentLoading = true;
+        try
+        {
+            var targetPage = _editingCommentPage ?? _currentPage;
+            LibraryService.AddComment(BookId, targetPage, _editingCommentId, _commentText.Trim());
+
+            _editingCommentId = 0;
+            _editingCommentPage = null;
+            _commentText = string.Empty;
+            LoadComments(mode: 0, top: 0, bottom: 0);
+            UpdateCommentPaginationFlags();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"添加评论失败：{ex.Message}";
+        }
+        finally
+        {
+            _addCommentLoading = false;
+        }
+    }
+
+    private async Task ToggleTextPanel()
+    {
+        var show = !_showTextPanel;
+        CloseAllPanels();
+        _showTextPanel = show;
+
+        if (!show)
+        {
+            return;
+        }
+
+        try
+        {
+            _pageText = await LibraryService.GetPageTextAsync(BookId, _currentPage);
+        }
+        catch (Exception ex)
+        {
+            _pageText = $"文本加载失败：{ex.Message}";
+        }
+    }
+}

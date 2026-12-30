@@ -1,18 +1,24 @@
 using System.Net;
 using System.Net.Sockets;
+using LANReader.Server.Components;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-builder.Services.AddSingleton<LANReader.Server.Services.BookLibraryService>();//后添加
+builder.Services.AddSingleton<LANReader.Server.Services.BookLibraryService>();
 builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+
+// 启用 Blazor Server（无需 WebAssembly，兼容 iPad Air 2 / iOS 15 及局域网 HTTP）
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents();
+
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.ListenAnyIP(5000);
 });
+
 var app = builder.Build();
+
 app.MapGet("/api/server-ip", () =>
 {
     using var socket = new Socket(AddressFamily.InterNetwork,
@@ -27,8 +33,8 @@ app.MapGet("/api/server-ip", () =>
 app.UseDefaultFiles();
 app.MapStaticAssets();
 app.UseStaticFiles();
+app.UseAntiforgery();
 
-// Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -37,7 +43,7 @@ if (app.Environment.IsDevelopment())
 app.UseAuthorization();
 
 app.MapControllers();
-
-app.MapFallbackToFile("/index.html");
+app.MapRazorComponents<App>()
+    .AddInteractiveServerRenderMode();
 
 app.Run();

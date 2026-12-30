@@ -1,0 +1,93 @@
+@page "/library"
+@inject BookLibraryService LibraryService
+
+<div class="library-container">
+    <div class="library-header">
+        <a href="/"><button type="button">&lt;</button></a>
+        <input type="text"
+               @bind="_filePathInput"
+               @bind:event="oninput"
+               placeholder="输入文件路径..." />
+        <button type="button"
+                class="primary"
+                disabled="@_loading"
+                @onclick="AddBook">
+            @(_loading ? "添加中..." : "添加书籍")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_errorMessage))
+    {
+        <div class="panel-error">@_errorMessage</div>
+    }
+
+    <div class="library-list">
+        @foreach (var book in _books)
+        {
+            <a class="book-item" href="/reader/@book.Id">
+                <div class="book-name">@book.Name</div>
+                @if (!string.IsNullOrWhiteSpace(book.Description))
+                {
+                    <div class="book-meta">注：@book.Description</div>
+                }
+                <div class="book-meta">最后阅读：@book.LastReadTime</div>
+            </a>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record BookItemView(int Id, string Name, DateOnly LastReadTime, string? Description);
+
+    private List<BookItemView> _books = [];
+    private string _filePathInput = string.Empty;
+    private string _errorMessage = string.Empty;
+    private bool _loading;
+
+    protected override void OnInitialized()
+    {
+        LoadBooks();
+    }
+
+    private void LoadBooks()
+    {
+        _books = LibraryService.GetBooks()
+            .Select(book => new BookItemView(
+                book.id,
+                book.name,
+                book.lastReadTime,
+                LibraryService.GetComments(book.id, 1)?.comments?.FirstOrDefault()?.comment))
+            .ToList();
+    }
+
+    private void AddBook()
+    {
+        if (string.IsNullOrWhiteSpace(_filePathInput))
+        {
+            return;
+        }
+
+        _loading = true;
+        _errorMessage = string.Empty;
+        try
+        {
+            var added = LibraryService.AddBook(_filePathInput.Trim());
+            if (added == null)
+            {
+                _errorMessage = "添加失败：文件不存在或已在书库中。";
+                return;
+            }
+
+            _filePathInput = string.Empty;
+            LoadBooks();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"添加失败：{ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}
