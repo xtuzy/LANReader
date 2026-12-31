@@ -1,0 +1,115 @@
+﻿@page "/knowledge/{CategoryId:int}/link/{ItemId:int}/comments"
+@inject BookLibraryService LibraryService
+
+<div class="library-container">
+    <div class="library-header">
+        <a href="/knowledge/@CategoryId"><button type="button">&lt;</button></a>
+        <div style="flex:1; min-width:0;">
+            <strong style="font-size:18px;">🔗 @(_item?.title ?? "未找到链接")</strong>
+            @if (_item != null)
+            {
+                <div class="book-meta">
+                    <a href="@_item.url" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">
+                        @_item.url
+                    </a>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_item.note))
+                {
+                    <div class="book-meta">注：@_item.note</div>
+                }
+            }
+        </div>
+    </div>
+
+    @if (_item != null)
+    {
+        <!-- 添加 / 编辑评论 -->
+        <div class="kb-form">
+            <textarea rows="3"
+                      class="kb-select"
+                      @bind="_commentText"
+                      @bind:event="oninput"
+                      placeholder="输入对这个链接的评论或笔记..."></textarea>
+            <div style="display:flex; gap:8px;">
+                <button type="button" class="primary" @onclick="SaveComment">
+                    @(_editingCommentId == 0 ? "添加评论" : "保存修改")
+                </button>
+                @if (_editingCommentId != 0)
+                {
+                    <button type="button" @onclick="CancelEdit">取消</button>
+                }
+            </div>
+        </div>
+
+        <!-- 评论列表 -->
+        <div class="library-list">
+            @if (_item.comments == null || _item.comments.Count == 0)
+            {
+                <div class="book-meta" style="padding:12px 4px;">暂无评论。</div>
+            }
+            else
+            {
+                @foreach (var comment in _item.comments.OrderByDescending(c => c.id))
+                {
+                    <div class="book-item kb-row">
+                        <div class="kb-main">
+                            <div style="white-space:pre-wrap; word-break:break-word; font-size:14px;">@comment.content</div>
+                            <div class="book-meta">@comment.createdAt.ToString("yyyy-MM-dd HH:mm")</div>
+                        </div>
+                        <div class="kb-actions">
+                            <button type="button" @onclick="() => StartEdit(comment)">编辑</button>
+                            <button type="button" @onclick="() => DeleteComment(comment.id)">删除</button>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int CategoryId { get; set; }
+
+    [Parameter]
+    public int ItemId { get; set; }
+
+    private KnowledgeItem? _item;
+    private string _commentText = string.Empty;
+    private int _editingCommentId;
+
+    protected override void OnParametersSet()
+    {
+        _item = LibraryService.GetKnowledgeItem(CategoryId, ItemId);
+    }
+
+    private void SaveComment()
+    {
+        if (string.IsNullOrWhiteSpace(_commentText)) return;
+
+        if (_editingCommentId == 0)
+            LibraryService.AddKnowledgeItemComment(CategoryId, ItemId, _commentText);
+        else
+            LibraryService.UpdateKnowledgeItemComment(CategoryId, ItemId, _editingCommentId, _commentText);
+
+        CancelEdit();
+    }
+
+    private void StartEdit(KnowledgeComment comment)
+    {
+        _editingCommentId = comment.id;
+        _commentText = comment.content;
+    }
+
+    private void CancelEdit()
+    {
+        _editingCommentId = 0;
+        _commentText = string.Empty;
+    }
+
+    private void DeleteComment(int commentId)
+    {
+        LibraryService.DeleteKnowledgeItemComment(CategoryId, ItemId, commentId);
+        if (_editingCommentId == commentId) CancelEdit();
+    }
+}

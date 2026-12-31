@@ -1,0 +1,92 @@
+﻿@page "/knowledge"
+@inject BookLibraryService LibraryService
+
+<div class="library-container">
+    <div class="library-header">
+        <a href="/"><button type="button">&lt;</button></a>
+        <strong style="font-size:18px; flex:1;">知识库</strong>
+    </div>
+
+    <!-- 新建 / 编辑类别表单 -->
+    <div class="kb-form">
+        <input type="text" @bind="_name" placeholder="类别名称（如：历史类书籍）" />
+        <input type="text" @bind="_description" placeholder="这个类别是用来做什么的..." />
+        <div style="display:flex; gap:8px;">
+            <button type="button" class="primary" @onclick="SaveCategory">
+                @(_editingId == 0 ? "添加类别" : "保存修改")
+            </button>
+            @if (_editingId != 0)
+            {
+                <button type="button" @onclick="CancelEdit">取消</button>
+            }
+        </div>
+    </div>
+
+    <!-- 类别列表（外观像文件夹，实际只是标签类别） -->
+    <div class="library-list">
+        @foreach (var cat in _categories)
+        {
+            <div class="book-item kb-row">
+                <a class="kb-main" href="/knowledge/@cat.id">
+                    <div class="book-name">📁 @cat.name <span class="book-meta">(@cat.items.Count)</span></div>
+                    @if (!string.IsNullOrWhiteSpace(cat.description))
+                    {
+                        <div class="book-meta">@cat.description</div>
+                    }
+                </a>
+                <div class="kb-actions">
+                    <button type="button" @onclick="() => StartEdit(cat)">编辑</button>
+                    <button type="button" @onclick="() => DeleteCategory(cat.id)">删除</button>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private List<KnowledgeCategory> _categories = [];
+    private int _editingId;
+    private string _name = string.Empty;
+    private string _description = string.Empty;
+
+    protected override void OnInitialized() => LoadCategories();
+
+    private void LoadCategories()
+    {
+        _categories = LibraryService.GetKnowledgeCategories().ToList();
+    }
+
+    private void SaveCategory()
+    {
+        if (string.IsNullOrWhiteSpace(_name)) return;
+
+        if (_editingId == 0)
+            LibraryService.AddKnowledgeCategory(_name, _description);
+        else
+            LibraryService.UpdateKnowledgeCategory(_editingId, _name, _description);
+
+        CancelEdit();
+        LoadCategories();
+    }
+
+    private void StartEdit(KnowledgeCategory cat)
+    {
+        _editingId = cat.id;
+        _name = cat.name;
+        _description = cat.description;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = 0;
+        _name = string.Empty;
+        _description = string.Empty;
+    }
+
+    private void DeleteCategory(int id)
+    {
+        LibraryService.DeleteKnowledgeCategory(id);
+        if (_editingId == id) CancelEdit();
+        LoadCategories();
+    }
+}

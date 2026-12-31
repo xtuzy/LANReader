@@ -297,3 +297,39 @@ input[type="number"] {
     color: #ef4444;
     font-size: 13px;
 }
+
+.kb-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    background: var(--surface);
+    border-radius: 8px;
+}
+
+.kb-select {
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+}
+
+.kb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.kb-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.kb-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}

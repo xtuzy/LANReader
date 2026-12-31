@@ -59,6 +59,7 @@ namespace LANReader.Server.Services
             bookLibrary ??= new();
             bookLibrary.books ??= new();
             bookLibrary.comments ??= new();
+            bookLibrary.knowledgeCategories ??= new();
 
             _timer = new(
                 async _ => await SaveProgress(),
@@ -384,6 +385,169 @@ namespace LANReader.Server.Services
         Path.Combine(Directory.GetCurrentDirectory(), "dicts", "graded-vocab-hot.json")
             ];
             return candidates.FirstOrDefault(File.Exists) ?? candidates[0];
+        }
+
+        public IEnumerable<KnowledgeCategory> GetKnowledgeCategories()
+        {
+            return bookLibrary.knowledgeCategories.Values.OrderBy(c => c.id);
+        }
+
+        public KnowledgeCategory? GetKnowledgeCategory(int id)
+        {
+            bookLibrary.knowledgeCategories.TryGetValue(id, out var category);
+            return category;
+        }
+
+        public KnowledgeCategory AddKnowledgeCategory(string name, string description)
+        {
+            var category = new KnowledgeCategory
+            {
+                id = ++bookLibrary.knowledgeMaxId,
+                name = name.Trim(),
+                description = description.Trim()
+            };
+            bookLibrary.knowledgeCategories[category.id] = category;
+            MarkNeedUpdateLibrary();
+            return category;
+        }
+
+        public void UpdateKnowledgeCategory(int id, string name, string description)
+        {
+            if (bookLibrary.knowledgeCategories.TryGetValue(id, out var category))
+            {
+                category.name = name.Trim();
+                category.description = description.Trim();
+                MarkNeedUpdateLibrary();
+            }
+        }
+
+        public void DeleteKnowledgeCategory(int id)
+        {
+            if (bookLibrary.knowledgeCategories.Remove(id))
+            {
+                MarkNeedUpdateLibrary();
+            }
+        }
+
+        public void AddKnowledgeBookItem(int categoryId, int bookId, string note)
+        {
+            if (!bookLibrary.knowledgeCategories.TryGetValue(categoryId, out var category))
+                return;
+
+            var book = GetBook(bookId);
+            if (book == null)
+                return;
+
+            category.items.Add(new KnowledgeItem
+            {
+                id = ++category.itemMaxId,
+                type = "book",
+                bookId = bookId,
+                title = book.name,
+                note = note.Trim()
+            });
+            MarkNeedUpdateLibrary();
+        }
+
+        public void AddKnowledgeLinkItem(int categoryId, string title, string url, string note)
+        {
+            if (!bookLibrary.knowledgeCategories.TryGetValue(categoryId, out var category))
+                return;
+
+            var trimmedUrl = url.Trim();
+            if (!trimmedUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !trimmedUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmedUrl = "https://" + trimmedUrl;
+            }
+
+            category.items.Add(new KnowledgeItem
+            {
+                id = ++category.itemMaxId,
+                type = "link",
+                title = string.IsNullOrWhiteSpace(title) ? trimmedUrl : title.Trim(),
+                url = trimmedUrl,
+                note = note.Trim()
+            });
+            MarkNeedUpdateLibrary();
+        }
+
+        public void UpdateKnowledgeItem(int categoryId, int itemId, string title, string url, string note)
+        {
+            if (!bookLibrary.knowledgeCategories.TryGetValue(categoryId, out var category))
+                return;
+
+            var item = category.items.FirstOrDefault(i => i.id == itemId);
+            if (item == null)
+                return;
+
+            if (item.type == "link")
+            {
+                item.title = title.Trim();
+                var trimmedUrl = url.Trim();
+                if (!trimmedUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !trimmedUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    trimmedUrl = "https://" + trimmedUrl;
+                }
+                item.url = trimmedUrl;
+            }
+
+            item.note = note.Trim();
+            MarkNeedUpdateLibrary();
+        }
+
+        public void DeleteKnowledgeItem(int categoryId, int itemId)
+        {
+            if (!bookLibrary.knowledgeCategories.TryGetValue(categoryId, out var category))
+                return;
+
+            if (category.items.RemoveAll(i => i.id == itemId) > 0)
+            {
+                MarkNeedUpdateLibrary();
+            }
+        }
+
+        public KnowledgeItem? GetKnowledgeItem(int categoryId, int itemId)
+        {
+            var category = GetKnowledgeCategory(categoryId);
+            return category?.items.FirstOrDefault(i => i.id == itemId);
+        }
+
+        public void AddKnowledgeItemComment(int categoryId, int itemId, string content)
+        {
+            var item = GetKnowledgeItem(categoryId, itemId);
+            if (item == null || string.IsNullOrWhiteSpace(content))
+                return;
+
+            item.comments ??= new();
+            item.comments.Add(new KnowledgeComment
+            {
+                id = ++item.commentMaxId,
+                content = content.Trim(),
+                createdAt = DateTime.Now
+            });
+            MarkNeedUpdateLibrary();
+        }
+
+        public void UpdateKnowledgeItemComment(int categoryId, int itemId, int commentId, string content)
+        {
+            var item = GetKnowledgeItem(categoryId, itemId);
+            var comment = item?.comments?.FirstOrDefault(c => c.id == commentId);
+            if (comment == null || string.IsNullOrWhiteSpace(content))
+                return;
+
+            comment.content = content.Trim();
+            MarkNeedUpdateLibrary();
+        }
+
+        public void DeleteKnowledgeItemComment(int categoryId, int itemId, int commentId)
+        {
+            var item = GetKnowledgeItem(categoryId, itemId);
+            if (item?.comments != null && item.comments.RemoveAll(c => c.id == commentId) > 0)
+            {
+                MarkNeedUpdateLibrary();
+            }
         }
     }
 }

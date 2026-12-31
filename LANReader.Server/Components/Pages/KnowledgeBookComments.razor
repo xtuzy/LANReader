@@ -1,0 +1,125 @@
+﻿@page "/knowledge/{CategoryId:int}/book/{BookId:int}/comments"
+@inject BookLibraryService LibraryService
+
+<div class="library-container">
+    <div class="library-header">
+        <a href="/knowledge/@CategoryId"><button type="button">&lt;</button></a>
+        <div style="flex:1; min-width:0;">
+            <strong style="font-size:18px;">📖 @(_book?.name ?? "未找到书籍")</strong>
+            <div class="book-meta">全部页面评论（新增默认添加到第 1 页）</div>
+        </div>
+        @if (_book != null)
+        {
+            <a href="/reader/@BookId"><button type="button">阅读</button></a>
+        }
+    </div>
+
+    @if (_book != null)
+    {
+        <!-- 添加 / 编辑评论 -->
+        <div class="kb-form">
+            <textarea rows="3"
+                      class="kb-select"
+                      @bind="_commentText"
+                      @bind:event="oninput"
+                      placeholder="@(_editingCommentId == 0 ? "输入评论（将添加到第 1 页）..." : $"正在编辑第 {_editingPage} 页的评论...")"></textarea>
+            <div style="display:flex; gap:8px;">
+                <button type="button" class="primary" @onclick="SaveComment">
+                    @(_editingCommentId == 0 ? "添加" : "保存修改")
+                </button>
+                @if (_editingCommentId != 0)
+                {
+                    <button type="button" @onclick="CancelEdit">取消</button>
+                }
+            </div>
+        </div>
+
+        <!-- 评论列表（按页码顺序显示阅读页里的全部评论） -->
+        <div class="library-list">
+            @if (_comments.Count == 0)
+            {
+                <div class="book-meta" style="padding:12px 4px;">暂无评论。</div>
+            }
+            else
+            {
+                @foreach (var comment in _comments)
+                {
+                    <div class="book-item kb-row">
+                        <div class="kb-main">
+                            <div style="white-space:pre-wrap; word-break:break-word; font-size:14px;">@comment.Comment</div>
+                            <div class="book-meta">第 @comment.Page 页</div>
+                        </div>
+                        <div class="kb-actions">
+                            <button type="button" @onclick="() => StartEdit(comment)">编辑</button>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int CategoryId { get; set; }
+
+    [Parameter]
+    public int BookId { get; set; }
+
+    private sealed record BookCommentItemView(int Page, int Id, string Comment);
+
+    private BookInformation? _book;
+    private List<BookCommentItemView> _comments = [];
+    private string _commentText = string.Empty;
+    private int _editingCommentId;
+    private int _editingPage = 1;
+
+    protected override void OnParametersSet()
+    {
+        _book = LibraryService.GetBook(BookId);
+        LoadComments();
+    }
+
+    private void LoadComments()
+    {
+        var pageComments = LibraryService.GetComments(BookId)?.pageComments;
+        if (pageComments == null)
+        {
+            _comments = [];
+            return;
+        }
+
+        _comments = pageComments
+            .OrderBy(x => x.Key)
+            .SelectMany(p => (p.Value.comments ?? [])
+                .OrderBy(c => c.id)
+                .Select(c => new BookCommentItemView(p.Value.page, c.id, c.comment)))
+            .ToList();
+    }
+
+    private void SaveComment()
+    {
+        if (string.IsNullOrWhiteSpace(_commentText)) return;
+
+        // 新增固定添加到第 1 页；编辑已有评论则保存回原页码
+        var targetPage = _editingCommentId == 0 ? 1 : _editingPage;
+        LibraryService.AddComment(BookId, targetPage, _editingCommentId, _commentText.Trim());
+
+        CancelEdit();
+        LoadComments();
+    }
+
+    private void StartEdit(BookCommentItemView comment)
+    {
+        _editingCommentId = comment.Id;
+        _editingPage = comment.Page;
+        _commentText = comment.Comment;
+    }
+
+    private void CancelEdit()
+    {
+        _editingCommentId = 0;
+        _editingPage = 1;
+        _commentText = string.Empty;
+    }
+}

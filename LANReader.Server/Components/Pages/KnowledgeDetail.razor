@@ -1,0 +1,193 @@
+﻿@page "/knowledge/{CategoryId:int}"
+@inject BookLibraryService LibraryService
+
+<div class="library-container">
+    <div class="library-header">
+        <a href="/knowledge"><button type="button">&lt;</button></a>
+        <div style="flex:1; min-width:0;">
+            <strong style="font-size:18px;">📁 @(_category?.name ?? "未找到类别")</strong>
+            @if (!string.IsNullOrWhiteSpace(_category?.description))
+            {
+                <div class="book-meta">@_category.description</div>
+            }
+        </div>
+    </div>
+
+    @if (_category != null)
+    {
+        <!-- 添加 / 编辑条目 -->
+        <div class="kb-form">
+            @if (_editingItemId == 0)
+            {
+                <div style="display:flex; gap:8px;">
+                    <button type="button"
+                            class="@(_addType == "book" ? "primary" : "")"
+                            @onclick='() => _addType = "book"'>
+                        添加书籍
+                    </button>
+                    <button type="button"
+                            class="@(_addType == "link" ? "primary" : "")"
+                            @onclick='() => _addType = "link"'>
+                        添加链接
+                    </button>
+                </div>
+            }
+
+            @if ((_editingItemId == 0 && _addType == "book") || (_editingItemId != 0 && _editingItemType == "book"))
+            {
+                @if (_editingItemId == 0)
+                {
+                    <select class="kb-select" @bind="_selectedBookId">
+                        <option value="0">-- 选择书库中的书籍 --</option>
+                        @foreach (var book in _allBooks)
+                        {
+                            <option value="@book.id">@book.name</option>
+                        }
+                    </select>
+                }
+                <input type="text" @bind="_itemNote" placeholder="为什么添加这本书？（注释）" />
+            }
+            else
+            {
+                <input type="text" @bind="_linkTitle" placeholder="链接标题" />
+                <input type="text" @bind="_linkUrl" placeholder="网页地址（如 https://example.com）" />
+                <input type="text" @bind="_itemNote" placeholder="为什么添加这个链接？（注释）" />
+            }
+
+            <div style="display:flex; gap:8px;">
+                <button type="button" class="primary" @onclick="SaveItem">
+                    @(_editingItemId == 0 ? "添加" : "保存修改")
+                </button>
+                @if (_editingItemId != 0)
+                {
+                    <button type="button" @onclick="CancelEdit">取消</button>
+                }
+            </div>
+        </div>
+
+        <!-- 书籍和链接混合列表 -->
+        <div class="library-list">
+            @foreach (var item in _category.items)
+            {
+                <div class="book-item kb-row">
+                    @if (item.type == "book" && item.bookId.HasValue)
+                    {
+                        <a class="kb-main" href="/reader/@item.bookId.Value">
+                            <div class="book-name">📖 @item.title</div>
+                            @if (!string.IsNullOrWhiteSpace(item.note))
+                            {
+                                <div class="book-meta">注：@item.note</div>
+                            }
+                        </a>
+                    }
+                    else
+                    {
+                        <a class="kb-main" href="@item.url" target="_blank" rel="noopener noreferrer">
+                            <div class="book-name">🔗 @item.title</div>
+                            <div class="book-meta">@item.url</div>
+                            @if (!string.IsNullOrWhiteSpace(item.note))
+                            {
+                                <div class="book-meta">注：@item.note</div>
+                            }
+                        </a>
+                    }
+
+                    <div class="kb-actions">
+                        @if (item.type == "link")
+                        {
+                            <a href="/knowledge/@CategoryId/link/@item.id/comments">
+                                <button type="button">评论[@(item.comments?.Count ?? 0)]</button>
+                            </a>
+                        }
+                        else if (item.type == "book" && item.bookId.HasValue)
+                        {
+                            <a href="/knowledge/@CategoryId/book/@item.bookId.Value/comments">
+                                <button type="button">评论[@GetBookCommentCount(item.bookId.Value)]</button>
+                            </a>
+                        }
+                        <button type="button" @onclick="() => StartEdit(item)">编辑</button>
+                        <button type="button" @onclick="() => DeleteItem(item.id)">移除</button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int CategoryId { get; set; }
+
+    private KnowledgeCategory? _category;
+    private List<BookInformation> _allBooks = [];
+
+    private string _addType = "book";
+    private int _selectedBookId;
+    private string _linkTitle = string.Empty;
+    private string _linkUrl = string.Empty;
+    private string _itemNote = string.Empty;
+
+    private int _editingItemId;
+    private string _editingItemType = "book";
+
+    protected override void OnParametersSet()
+    {
+        _allBooks = LibraryService.GetBooks().ToList();
+        _category = LibraryService.GetKnowledgeCategory(CategoryId);
+    }
+
+    private void SaveItem()
+    {
+        if (_category == null) return;
+
+        if (_editingItemId == 0)
+        {
+            if (_addType == "book")
+            {
+                if (_selectedBookId <= 0) return;
+                LibraryService.AddKnowledgeBookItem(CategoryId, _selectedBookId, _itemNote);
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(_linkUrl)) return;
+                LibraryService.AddKnowledgeLinkItem(CategoryId, _linkTitle, _linkUrl, _itemNote);
+            }
+        }
+        else
+        {
+            LibraryService.UpdateKnowledgeItem(CategoryId, _editingItemId, _linkTitle, _linkUrl, _itemNote);
+        }
+
+        CancelEdit();
+    }
+
+    private void StartEdit(KnowledgeItem item)
+    {
+        _editingItemId = item.id;
+        _editingItemType = item.type;
+        _linkTitle = item.title;
+        _linkUrl = item.url;
+        _itemNote = item.note;
+    }
+
+    private void CancelEdit()
+    {
+        _editingItemId = 0;
+        _selectedBookId = 0;
+        _linkTitle = string.Empty;
+        _linkUrl = string.Empty;
+        _itemNote = string.Empty;
+    }
+
+    private void DeleteItem(int itemId)
+    {
+        LibraryService.DeleteKnowledgeItem(CategoryId, itemId);
+        if (_editingItemId == itemId) CancelEdit();
+    }
+
+    private int GetBookCommentCount(int bookId)
+    {
+        var pageComments = LibraryService.GetComments(bookId)?.pageComments;
+        return pageComments?.Values.Sum(p => p.comments?.Count ?? 0) ?? 0;
+    }
+}
