@@ -26,6 +26,11 @@
         /// 上次阅读日期
         /// </summary>
         public DateOnly lastReadTime { get; set; }
+
+        /// <summary>
+        /// 上次阅读时间（精确到分/秒，兼容旧的 lastReadTime）
+        /// </summary>
+        public DateTime? lastReadDateTime { get; set; }
     }
 
 

@@ -178,6 +178,7 @@
             _outlinesLoaded = false;
             _outlines.Clear();
             _ready = true;
+            LibraryService.TouchBookReadTime(BookId);
 
             LoadComments(mode: 0, top: 0, bottom: 0);
         }
@@ -199,6 +200,7 @@
     {
         try
         {
+            LibraryService.TouchBookReadTime(BookId);
             await JS.InvokeVoidAsync("window.scrollTo", 0, 0);
         }
         catch

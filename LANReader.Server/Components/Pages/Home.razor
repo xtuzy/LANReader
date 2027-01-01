@@ -1,6 +1,7 @@
 @page "/"
 @using System.Net
 @using System.Net.Sockets
+@inject BookLibraryService LibraryService
 
 <div class="home-container">
     <h1>LAN Reader: 极简局域网内阅读器</h1>
@@ -9,10 +10,29 @@
         <a class="home-enter" href="/library">—— 进入书库 ——</a>
         <a class="home-enter" href="/knowledge">—— 进入知识库 ——</a>
     </div>
+
+    @if (_recentBooks.Count > 0)
+    {
+        <div style="width:100%; max-width:480px; margin-top:20px; text-align:left;">
+            <div class="book-meta" style="margin-bottom:8px;">最近阅读</div>
+            <div class="library-list">
+                @foreach (var book in _recentBooks)
+                {
+                    <a class="book-item" @key="book.id" href="/reader/@book.id">
+                        <div class="book-name">@book.name</div>
+                        <div class="book-meta">
+                            上次阅读：@(book.lastReadDateTime?.ToString("yyyy-MM-dd HH:mm") ?? book.lastReadTime.ToString("yyyy-MM-dd"))
+                        </div>
+                    </a>
+                }
+            </div>
+        </div>
+    }
 </div>
 
 @code {
     private string _serverIp = "获取中...";
+    private List<BookInformation> _recentBooks = [];
 
     protected override void OnInitialized()
     {
@@ -26,5 +46,7 @@
         {
             _serverIp = "未知";
         }
+
+        _recentBooks = LibraryService.GetRecentBooks(3).ToList();
     }
 }

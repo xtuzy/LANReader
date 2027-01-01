@@ -109,7 +109,8 @@ namespace LANReader.Server.Services
                     id = bookLibrary.bookMaxId + 1,
                     name = Path.GetFileNameWithoutExtension(filePath),
                     filePath = filePath,
-                    lastReadTime = DateOnly.FromDateTime(DateTime.Now)
+                    //lastReadTime = DateOnly.FromDateTime(DateTime.Now),
+                    lastReadDateTime = DateTime.Now
                 };
                 bookLibrary.books.Add(newBook.id, newBook);
                 bookLibrary.bookMaxId = newBook.id;
@@ -548,6 +549,25 @@ namespace LANReader.Server.Services
             {
                 MarkNeedUpdateLibrary();
             }
+        }
+
+        // 在 BookLibraryService 类中新增：
+        public void TouchBookReadTime(int bookId)
+        {
+            if (bookLibrary.books.TryGetValue(bookId, out var book))
+            {
+                var now = DateTime.Now;
+                book.lastReadTime = DateOnly.FromDateTime(now);
+                book.lastReadDateTime = now;
+                MarkNeedUpdateLibrary();
+            }
+        }
+
+        public IEnumerable<BookInformation> GetRecentBooks(int count = 3)
+        {
+            return bookLibrary.books.Values
+                .OrderByDescending(b => b.lastReadDateTime ?? b.lastReadTime.ToDateTime(TimeOnly.MinValue))
+                .Take(count);
         }
     }
 }
