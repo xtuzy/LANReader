@@ -45,10 +45,10 @@
                 @foreach (var comment in _comments)
                 {
                     <div class="book-item kb-row">
-                        <div class="kb-main">
+                        <a class="kb-main" href="/reader/@BookId?page=@comment.Page">
                             <div style="white-space:pre-wrap; word-break:break-word; font-size:14px;">@comment.Comment</div>
                             <div class="book-meta">第 @comment.Page 页</div>
-                        </div>
+                        </a>
                         <div class="kb-actions">
                             <button type="button" @onclick="() => StartEdit(comment)">编辑</button>
                         </div>

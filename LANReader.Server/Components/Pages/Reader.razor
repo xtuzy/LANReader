@@ -119,6 +119,10 @@
     [Parameter]
     public int BookId { get; set; }
 
+    [Parameter]
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? InitialPage { get; set; }
+
     private sealed record OutlineItemView(int Page, string Title);
     private sealed record CommentItemView(int Page, int Id, string Comment);
 
@@ -162,7 +166,14 @@
 
             var doc = LibraryService.GetDocument(book);
             _totalPages = Math.Max(1, doc.PageCount);
-            _currentPage = book.lastPageNumber > 0 ? Math.Min(book.lastPageNumber, _totalPages) : 1;
+            if (InitialPage.HasValue && InitialPage.Value > 0)
+            {
+                _currentPage = Math.Min(InitialPage.Value, _totalPages);
+            }
+            else
+            {
+                _currentPage = book.lastPageNumber > 0 ? Math.Min(book.lastPageNumber, _totalPages) : 1;
+            }
             _enabledDarkMode = LibraryService.EnabledDark;
             _outlinesLoaded = false;
             _outlines.Clear();
